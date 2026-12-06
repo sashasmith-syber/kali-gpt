@@ -7,6 +7,10 @@
 
 KaliGPT is an AI-powered penetration testing assistant designed specifically for Kali Linux environments. It provides natural language interaction with security tools, intelligent command suggestions, and comprehensive testing guidance, now with local LLM support.
 
+## 🗺️ Interactive Codebase Atlas
+
+[Explore the live 3D codebase atlas](https://sashasmith-syber.github.io/kali-gpt/) to see the application components and their observed source-level connections.
+
 ## 🚀 Features
 
 - **Natural Language Interface**: Interact with security tools using plain English
@@ -341,3 +345,7 @@ docker-compose up -d --build
 
 **Version**: 2.0.0  
 **Last Updated**: 2024
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
