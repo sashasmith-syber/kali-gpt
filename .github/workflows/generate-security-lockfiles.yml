@@ -1,6 +1,9 @@
 name: Generate security audit lockfiles
 
 on:
+  push:
+    branches:
+      - fix/ci-security-hardening
   workflow_dispatch:
 
 permissions:
