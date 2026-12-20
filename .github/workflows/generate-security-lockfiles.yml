@@ -1,0 +1,91 @@
+name: Generate security audit lockfiles
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout fix branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fix/ci-security-hardening
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
+      - name: Validate security workflow syntax
+        run: |
+          python -m pip install --disable-pip-version-check --quiet PyYAML==6.0.3
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          path = Path('.github/workflows/security-hardening.yml')
+          doc = yaml.safe_load(path.read_text())
+          jobs = doc['jobs']
+          assert set(jobs) == {'dependency-review', 'pip-audit', 'npm-audit', 'gitleaks', 'sbom'}
+          assert 'codeql' not in jobs
+          assert jobs['npm-audit']['strategy']['matrix']['workspace'] == [
+              'desktop-defender',
+              'backend/frontend',
+              'Net-Reaper-Claude Integration Architecture/app',
+          ]
+          checkout_pins = [
+              step['uses']
+              for job in jobs.values()
+              for step in job.get('steps', [])
+              if str(step.get('uses', '')).startswith('actions/checkout@')
+          ]
+          assert len(checkout_pins) == 5
+          assert set(checkout_pins) == {
+              'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+          }
+          assert './gitleaks git --redact --verbose .' in jobs['gitleaks']['steps'][-1]['run']
+          print(f'Validated {path}: {len(jobs)} jobs, {len(checkout_pins)} checkout pins')
+          PY
+
+      - name: Generate desktop-defender lockfile
+        working-directory: desktop-defender
+        run: npm install --package-lock-only --ignore-scripts
+
+      - name: Generate backend frontend lockfile
+        working-directory: backend/frontend
+        run: npm install --package-lock-only --ignore-scripts
+
+      - name: Verify desktop-defender clean install
+        working-directory: desktop-defender
+        run: npm ci --ignore-scripts
+
+      - name: Verify backend frontend clean install
+        working-directory: backend/frontend
+        run: npm ci --ignore-scripts
+
+      - name: Verify Net Reaper clean install
+        working-directory: "Net-Reaper-Claude Integration Architecture/app"
+        run: |
+          echo "Installing dependencies in $PWD"
+          test -f package.json
+          test -f package-lock.json
+          npm ci --ignore-scripts
+
+      - name: Commit lockfiles and remove helper
+        run: |
+          set -euo pipefail
+          test -f desktop-defender/package-lock.json
+          test -f backend/frontend/package-lock.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/generate-security-lockfiles.yml
+          git add desktop-defender/package-lock.json backend/frontend/package-lock.json
+          git diff --cached --check
+          git diff --cached --stat
+          git commit -m "Add missing npm lockfiles for security audits"
+          git push origin HEAD:fix/ci-security-hardening
