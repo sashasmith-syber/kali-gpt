@@ -63,6 +63,10 @@ jobs:
         working-directory: backend/frontend
         run: npm install --package-lock-only --ignore-scripts
 
+      - name: Regenerate Net Reaper lockfile
+        working-directory: "Net-Reaper-Claude Integration Architecture/app"
+        run: npm install --package-lock-only --ignore-scripts
+
       - name: Verify desktop-defender clean install
         working-directory: desktop-defender
         run: npm ci --ignore-scripts
@@ -84,11 +88,13 @@ jobs:
           set -euo pipefail
           test -f desktop-defender/package-lock.json
           test -f backend/frontend/package-lock.json
+          test -f "Net-Reaper-Claude Integration Architecture/app/package-lock.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rm .github/workflows/generate-security-lockfiles.yml
           git add desktop-defender/package-lock.json backend/frontend/package-lock.json
+          git add "Net-Reaper-Claude Integration Architecture/app/package-lock.json"
           git diff --cached --check
           git diff --cached --stat
-          git commit -m "Add missing npm lockfiles for security audits"
+          git commit -m "Add npm lockfiles for security audits"
           git push origin HEAD:fix/ci-security-hardening
