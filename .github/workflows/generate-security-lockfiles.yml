@@ -65,7 +65,9 @@ jobs:
 
       - name: Regenerate Net Reaper lockfile
         working-directory: "Net-Reaper-Claude Integration Architecture/app"
-        run: npm install --package-lock-only --ignore-scripts
+        run: |
+          rm package-lock.json
+          npm install --package-lock-only --ignore-scripts
 
       - name: Verify desktop-defender clean install
         working-directory: desktop-defender
