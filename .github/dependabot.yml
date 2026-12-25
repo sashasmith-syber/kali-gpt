@@ -66,13 +66,13 @@ updates:
   - package-ecosystem: "npm"
     directory: "/Net-Reaper-Claude Integration Architecture/app"
     schedule:
-      interval: "daily"
+      interval: "weekly"
       time: "06:00"
       timezone: "UTC"
     open-pull-requests-limit: 10
     groups:
-      npm-patch:
-        patterns: ["*"]
+      dev-dependencies:
+        dependency-type: "development"
         update-types: ["minor", "patch"]
     assignees:
       - "sashasmith-syber"
