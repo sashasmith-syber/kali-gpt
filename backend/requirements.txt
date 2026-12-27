@@ -12,7 +12,7 @@ python-multipart==0.0.20
 # ── Security dependencies ──────────────────────────────────────────────────────
 # python-jose 3.3.0 had CRITICAL algorithm confusion CVE with ECDSA keys
 # Replaced with PyJWT (actively maintained, no known CRITICAL CVEs)
-PyJWT[crypto]==2.9.0
+PyJWT[crypto]==2.15.0
 cryptography==43.0.3       # explicit pin to prevent transitive downgrade attacks
 
 # passlib[bcrypt] 1.7.4 is EOL; bcrypt is still fine as standalone
