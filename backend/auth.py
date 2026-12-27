@@ -5,7 +5,8 @@ Implements JWT-based authentication with secure password hashing
 
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -165,7 +166,7 @@ class TokenManager:
             
             return TokenData(username=username, role=role, exp=exp)
             
-        except JWTError as e:
+        except PyJWTError as e:
             logger.error(f"Token verification failed: {str(e)}")
             return None
 
