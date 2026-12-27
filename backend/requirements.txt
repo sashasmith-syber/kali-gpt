@@ -7,7 +7,7 @@ pydantic[email]==2.10.3
 # ── File upload handling ───────────────────────────────────────────────────────
 # python-multipart 0.0.6 had 3 HIGH CVEs (ReDoS, DoS, Arbitrary Write)
 # Fixed in 0.0.20+
-python-multipart==0.0.20
+python-multipart==0.0.31
 
 # ── Security dependencies ──────────────────────────────────────────────────────
 # python-jose 3.3.0 had CRITICAL algorithm confusion CVE with ECDSA keys
