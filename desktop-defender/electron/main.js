@@ -1,17 +1,25 @@
 const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("path");
-const Store = require("electron-store");
 
-const store = new Store({
-  name: "desktop-defender-config",
-  defaults: {
-    agentBaseUrl: "http://127.0.0.1:8787"
-    // Note: No default agentToken - user must configure this securely
+let storePromise;
+async function getStore() {
+  if (!storePromise) {
+    storePromise = import("electron-store").then(({ default: Store }) => {
+      return new Store({
+        name: "desktop-defender-config",
+        defaults: {
+          agentBaseUrl: "http://127.0.0.1:8787"
+          // Note: No default agentToken - user must configure this securely
+        }
+      });
+    });
   }
-});
+  return storePromise;
+}
 
 // Security warning if token not configured
-function checkSecurityConfig() {
+async function checkSecurityConfig() {
+  const store = await getStore();
   const token = store.get("agentToken");
   if (!token) {
     console.warn("⚠️  SECURITY WARNING: Agent token not configured!");
@@ -75,11 +83,13 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await checkSecurityConfig();
   createWindow();
 
   ipcMain.handle("config:get", async (event) => {
     if (!isTrustedSender(event)) throw new Error("Untrusted IPC sender");
+    const store = await getStore();
     return {
       agentBaseUrl: store.get("agentBaseUrl"),
       agentToken: store.get("agentToken")
@@ -89,6 +99,7 @@ app.whenReady().then(() => {
   ipcMain.handle("config:set", async (event, payload) => {
     if (!isTrustedSender(event)) throw new Error("Untrusted IPC sender");
     if (!payload || typeof payload !== "object") return { ok: false, error: "Invalid payload" };
+    const store = await getStore();
     if (payload.agentBaseUrl !== undefined) {
       if (typeof payload.agentBaseUrl !== "string" || !isLoopbackHttpUrl(payload.agentBaseUrl)) {
         return { ok: false, error: "agentBaseUrl must be a local http(s) URL" };
