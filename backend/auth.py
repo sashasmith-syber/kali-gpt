@@ -3,13 +3,14 @@ Authentication and authorization module for KaliGPT
 Implements JWT-based authentication with secure password hashing
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
-from jose import JWTError, jwt
-from passlib.context import CryptContext
+import bcrypt
+import jwt
+from jwt.exceptions import InvalidTokenError
 from fastapi import Depends, HTTPException, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr, Field, validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 import secrets
 import logging
 
@@ -20,9 +21,6 @@ SECRET_KEY = secrets.token_urlsafe(32)  # Generate secure random key
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 REFRESH_TOKEN_EXPIRE_DAYS = 7
-
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # HTTP Bearer token scheme
 security = HTTPBearer()
@@ -37,9 +35,11 @@ class User(BaseModel):
     disabled: bool = False
     role: str = "user"  # user, admin
     created_at: datetime = Field(default_factory=datetime.now)
-    
-    @validator('username')
-    def username_alphanumeric(cls, v):
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator('username')
+    @classmethod
+    def username_alphanumeric(cls, v: str) -> str:
         if not v.replace('_', '').replace('-', '').isalnum():
             raise ValueError('Username must be alphanumeric (with _ or - allowed)')
         return v
@@ -54,11 +54,12 @@ class UserCreate(BaseModel):
     """User registration model"""
     username: str = Field(..., min_length=3, max_length=50)
     email: EmailStr
-    password: str = Field(..., min_length=8, max_length=100)
+    password: str = Field(..., min_length=8, max_length=72)
     full_name: Optional[str] = None
-    
-    @validator('password')
-    def password_strength(cls, v):
+
+    @field_validator('password')
+    @classmethod
+    def password_strength(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError('Password must be at least 8 characters')
         if not any(c.isupper() for c in v):
@@ -107,65 +108,69 @@ api_keys_db: Dict[str, APIKey] = {}
 
 
 class PasswordHasher:
-    """Password hashing utilities"""
-    
+    """Password hashing utilities using bcrypt directly"""
+
     @staticmethod
     def hash_password(password: str) -> str:
-        """Hash a password"""
-        return pwd_context.hash(password)
-    
+        """Hash a password with bcrypt"""
+        pw_bytes = password.encode("utf-8")[:72]
+        return bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode("utf-8")
+
     @staticmethod
     def verify_password(plain_password: str, hashed_password: str) -> bool:
-        """Verify a password against its hash"""
-        return pwd_context.verify(plain_password, hashed_password)
+        """Verify a password against its bcrypt hash"""
+        try:
+            pw_bytes = plain_password.encode("utf-8")[:72]
+            return bcrypt.checkpw(pw_bytes, hashed_password.encode("utf-8"))
+        except ValueError:
+            return False
 
 
 class TokenManager:
-    """JWT token management"""
-    
+    """JWT token management using PyJWT"""
+
     @staticmethod
     def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
         """Create JWT access token"""
         to_encode = data.copy()
-        
+
         if expires_delta:
-            expire = datetime.utcnow() + expires_delta
+            expire = datetime.now(timezone.utc) + expires_delta
         else:
-            expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        
+            expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+
         to_encode.update({"exp": expire, "type": "access"})
-        encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-        return encoded_jwt
-    
+        return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
     @staticmethod
     def create_refresh_token(data: dict) -> str:
         """Create JWT refresh token"""
         to_encode = data.copy()
-        expire = datetime.utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+        expire = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
         to_encode.update({"exp": expire, "type": "refresh"})
-        encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-        return encoded_jwt
-    
+        return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
     @staticmethod
     def verify_token(token: str, token_type: str = "access") -> Optional[TokenData]:
         """Verify and decode JWT token"""
         try:
             payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-            
+
             # Check token type
             if payload.get("type") != token_type:
                 return None
-            
-            username: str = payload.get("sub")
-            role: str = payload.get("role")
-            exp: datetime = datetime.fromtimestamp(payload.get("exp"))
-            
+
+            username: Optional[str] = payload.get("sub")
+            role: Optional[str] = payload.get("role")
+            exp_ts = payload.get("exp")
+            exp: Optional[datetime] = datetime.fromtimestamp(exp_ts, tz=timezone.utc) if exp_ts else None
+
             if username is None:
                 return None
-            
+
             return TokenData(username=username, role=role, exp=exp)
-            
-        except JWTError as e:
+
+        except InvalidTokenError as e:
             logger.error(f"Token verification failed: {str(e)}")
             return None
 

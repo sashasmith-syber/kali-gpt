@@ -8,11 +8,15 @@ from fastapi import FastAPI, Header, HTTPException, Depends
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-import os
-import uuid
 import hashlib
+import logging
+import os
+import secrets
+import uuid
+
 import psutil
 
+logger = logging.getLogger(__name__)
 APP_VERSION = "1.0.0"
 
 # Generate or load secure agent token
