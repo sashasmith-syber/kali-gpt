@@ -1,27 +1,27 @@
 # ── Core framework ────────────────────────────────────────────────────────────
-fastapi==0.115.0
-uvicorn[standard]==0.32.0
-pydantic==2.10.3
-pydantic[email]==2.10.3
+fastapi==0.168.5
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic[email]==2.14.4
 
 # ── HTTP client (used by llm.py for Ollama / LM Studio) ───────────────────────
-requests==2.32.3
+requests==2.34.2
 
 # ── File upload handling ───────────────────────────────────────────────────────
 # python-multipart 0.0.6 had 3 HIGH CVEs (ReDoS, DoS, Arbitrary Write)
 # Fixed in 0.0.20+
-python-multipart==0.0.20
+python-multipart==0.0.37
 
 # ── Security dependencies ──────────────────────────────────────────────────────
 # Replaced python-jose with PyJWT (actively maintained, no known CRITICAL CVEs)
-PyJWT[crypto]==2.9.0
+PyJWT[crypto]==2.15.1
 cryptography==43.0.3       # explicit pin to prevent transitive downgrade attacks
 
 # Replaced EOL passlib[bcrypt] with standalone bcrypt (used directly in auth.py)
 bcrypt==4.2.1              # pin to avoid downgrade to vulnerable <4.x
 
 # Rate limiting
-slowapi==0.1.9
+slowapi==0.1.10
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
-python-dotenv==1.0.1
+python-dotenv==1.2.4
