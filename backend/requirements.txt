@@ -24,4 +24,4 @@ bcrypt==4.2.1              # pin to avoid downgrade to vulnerable <4.x
 slowapi==0.1.10
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
-python-dotenv==1.2.4
+python-dotenv==1.2.5
