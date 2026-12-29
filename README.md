@@ -9,7 +9,7 @@ KaliGPT is an AI-powered penetration testing assistant designed specifically for
 
 ## 🗺️ Interactive Codebase Atlas
 
-[Explore the live 3D codebase atlas](https://sashasmith-syber.github.io/kali-gpt/) to see the application components and their observed source-level connections.
+[Explore the live 3D codebase atlas](https://atlas.spideragent-ssmith.org/) to see the application components and their observed source-level connections.
 
 ## 🚀 Features
 
