@@ -6,6 +6,7 @@ import os
 import requests
 import json
 import logging
+from datetime import datetime
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 
@@ -20,6 +21,8 @@ LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "120"))
 LLM_STREAM = os.getenv("LLM_STREAM", "false").lower() == "true"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.7"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "2048"))
+# Context window sent as num_ctx so prompts are not truncated at Ollama's 4K default
+LLM_NUM_CTX = int(os.getenv("OLLAMA_CONTEXT_LENGTH", "65536"))
 
 # --- Pydantic Models ---
 class LLMConfig(BaseModel):
@@ -30,6 +33,7 @@ class LLMConfig(BaseModel):
     stream: bool = LLM_STREAM
     temperature: float = LLM_TEMPERATURE
     max_tokens: int = LLM_MAX_TOKENS
+    num_ctx: int = LLM_NUM_CTX
 
 class LLMResponse(BaseModel):
     content: str
@@ -63,7 +67,8 @@ class OllamaProvider(LLMProvider):
             "context": history,  # Pass conversation history
             "options": {
                 "temperature": self.config.temperature,
-                "num_predict": self.config.max_tokens
+                "num_predict": self.config.max_tokens,
+                "num_ctx": self.config.num_ctx
             }
         }
         try:

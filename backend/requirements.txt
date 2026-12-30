@@ -24,3 +24,8 @@ slowapi==0.1.9
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
 python-dotenv==1.0.1
+
+# ── HTTP client ─────────────────────────────────────────────────────────────
+# Required by llm.py for Ollama / LM Studio API calls (was missing entirely)
+# requests 2.32.5 fixes CVE-2024-47081 (.netrc credential leak via malicious URLs)
+requests==2.32.5

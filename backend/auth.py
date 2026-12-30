@@ -5,11 +5,13 @@ Implements JWT-based authentication with secure password hashing
 
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field, validator
+import os
 import secrets
 import logging
 
@@ -365,7 +367,7 @@ def init_default_admin():
         
         admin_user = UserInDB(
             username="admin",
-            email="admin@kaligpt.local",
+            email=os.getenv("ADMIN_EMAIL", "admin@kaligpt.example.com"),
             full_name="Administrator",
             hashed_password=PasswordHasher.hash_password(default_password),
             role="admin",

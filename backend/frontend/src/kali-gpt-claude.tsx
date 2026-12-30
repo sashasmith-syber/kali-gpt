@@ -113,11 +113,14 @@ const KaliGptClaude: React.FC = () => {
       };
 
       setMessages(prev => [...prev, resultMessage]);
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const detail = axios.isAxiosError(error)
+        ? (error.response?.data?.detail as string | undefined) ?? error.message
+        : error instanceof Error ? error.message : 'Unknown error';
       const errorMessage: Message = {
         id: Date.now().toString(),
         role: 'system',
-        content: `Error executing command: ${error.response?.data?.error || error.message}`,
+        content: `Error executing command: ${detail}`,
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, errorMessage]);

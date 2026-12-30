@@ -7,7 +7,7 @@ SECURITY HARDENED VERSION
 from fastapi import FastAPI, HTTPException, Depends, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 import subprocess
 import logging
@@ -23,14 +23,7 @@ from security import (
     get_tool_info
 )
 from auth import (
-    User,
-    UserCreate,
-    UserLogin,
-    Token,
-    AuthService,
-    APIKeyService,
     get_current_active_user,
-    get_current_admin_user,
     init_default_admin,
     UserInDB
 )
@@ -45,12 +38,8 @@ from llm import LLMService  # Import the new LLMService
 
 # Import NET REAPER
 from net_reaper import (
-    NetReaperService,
     ResponseProfile,
-    ThreatEvent,
     NetReaperHealth,
-    BlockedIp,
-    ScanResult,
     get_net_reaper_service
 )
 
@@ -81,8 +70,8 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, custom_rate_limit_handler)
 
-# CORS configuration - restricted
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173").split(",")
+# CORS configuration - restricted to the local Vite dev server
+allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -191,8 +180,10 @@ async def execute_command(
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     """Execute security tool commands - REQUIRES AUTHENTICATION"""
+    command_logging = os.getenv("ENABLE_COMMAND_LOGGING", "true").lower() == "true"
     try:
-        logger.info(f"Execute request from user {current_user.username}: {execute_req.command}")
+        if command_logging:
+            logger.info(f"Execute request from user {current_user.username}: {execute_req.command}")
         
         if not execute_req.context.authorization:
             raise HTTPException(
@@ -235,12 +226,13 @@ async def execute_command(
             output = result.stdout if result.stdout else result.stderr
             output = CommandValidator.sanitize_output(output)
             
-            logger.info(
-                f"Command executed by {current_user.username} | "
-                f"Command: {execute_req.command} | "
-                f"Target: {execute_req.context.target} | "
-                f"Exit code: {result.returncode}"
-            )
+            if command_logging:
+                logger.info(
+                    f"Command executed by {current_user.username} | "
+                    f"Command: {execute_req.command} | "
+                    f"Target: {execute_req.context.target} | "
+                    f"Exit code: {result.returncode}"
+                )
             
             return ExecuteResponse(
                 output=output,
@@ -394,4 +386,9 @@ async def net_reaper_process_threat(threat_data: dict):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # Bind to localhost by default; set API_HOST=0.0.0.0 only when remote access is intended
+    uvicorn.run(
+        app,
+        host=os.getenv("API_HOST", "127.0.0.1"),
+        port=int(os.getenv("API_PORT", "8000"))
+    )
