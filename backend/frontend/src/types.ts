@@ -73,28 +73,3 @@ export interface ExecuteResponse {
   exit_code: number;
   executed_at: string;
 }
-
-export interface HealthResponse {
-  status: string;
-  mode?: string;
-}
-
-export interface LoginResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  expires_in: number;
-  sandbox?: boolean;
-  session_label?: string;
-}
-
-export interface ChatResponse {
-  response: string;
-  command_suggestion?: CommandSuggestion | null;
-}
-
-export interface ExecuteResponse {
-  output: string;
-  exit_code: number;
-  executed_at: string;
-}

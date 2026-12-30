@@ -1,7 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lock, X, ShieldCheck, AlertCircle, Cloud } from 'lucide-react';
-import { getApiErrorMessage, isSimulationMode, loginUser } from '../lib/api';
-import type { AuthSession } from '../types';
+import {
+  Lock,
+  X,
+  ShieldCheck,
+  AlertCircle,
+  Cloud,
+  KeyRound,
+  ExternalLink,
+  Copy,
+  Check,
+  LoaderCircle,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  getApiErrorMessage,
+  isSimulationMode,
+  loginUser,
+  pollOwnerGitHubAuth,
+  startOwnerGitHubAuth,
+  startSandboxOwnerSession,
+} from '../lib/api';
+import type { AuthSession, GitHubDeviceStart } from '../types';
 
 interface AuthModalProps {
   onClose: () => void;
@@ -11,6 +30,14 @@ interface AuthModalProps {
 const USERNAME_ID = 'auth-username';
 const PASSWORD_ID = 'auth-password';
 const TITLE_ID = 'auth-modal-title';
+const OWNER_TITLE_ID = 'auth-owner-title';
+const SANDBOX_OWNER_USERNAME = 'sashasmith-syber';
+
+function formatCountdown(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
@@ -20,9 +47,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [ownerStarting, setOwnerStarting] = useState(false);
+  const [ownerError, setOwnerError] = useState('');
+  const [deviceFlow, setDeviceFlow] = useState<GitHubDeviceStart | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [copied, setCopied] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const ownerButtonRef = useRef<HTMLButtonElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLDivElement>(null);
   const sandboxMode = isSimulationMode();
+  const flowId = deviceFlow?.flow_id ?? null;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -32,7 +68,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
       const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled])'
+        'button:not([disabled]), input:not([disabled]), a[href]'
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
@@ -47,10 +83,127 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    passwordRef.current?.focus();
-
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    if (flowId) {
+      codeRef.current?.focus();
+    } else if (showPasswordForm) {
+      passwordRef.current?.focus();
+    } else {
+      ownerButtonRef.current?.focus();
+    }
+  }, [flowId, showPasswordForm]);
+
+  useEffect(() => {
+    if (!deviceFlow) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let delayMs = Math.max(1000, deviceFlow.interval * 1000);
+
+    const poll = async () => {
+      try {
+        const result = await pollOwnerGitHubAuth(deviceFlow.flow_id);
+        if (cancelled) return;
+        if (result.status === 'complete') {
+          onAuthenticated({
+            username: result.username || deviceFlow.owner_username,
+            accessToken: result.access_token,
+            role: result.role || 'owner',
+            method: 'github_app',
+          });
+          onClose();
+          return;
+        }
+        delayMs = Math.max(1000, (result.interval || deviceFlow.interval) * 1000);
+        timer = window.setTimeout(poll, delayMs);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        setDeviceFlow(null);
+        setOwnerError(
+          getApiErrorMessage(
+            err,
+            'GitHub authorization could not be completed. Check the backend status and try again.'
+          )
+        );
+      }
+    };
+
+    timer = window.setTimeout(poll, delayMs);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [deviceFlow, onAuthenticated, onClose]);
+
+  useEffect(() => {
+    if (!deviceFlow) return;
+    const expiresAt = Date.now() + deviceFlow.expires_in * 1000;
+    const tick = window.setInterval(() => {
+      const remaining = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(tick);
+        setDeviceFlow(null);
+        setOwnerError(
+          'The GitHub authorization request expired. Start a new sign-in.'
+        );
+      }
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [deviceFlow]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleOwnerStart = async () => {
+    setOwnerError('');
+    setOwnerStarting(true);
+    try {
+      if (sandboxMode) {
+        const res = await startSandboxOwnerSession();
+        onAuthenticated({
+          username: res.username ?? SANDBOX_OWNER_USERNAME,
+          accessToken: res.access_token,
+          role: res.role ?? 'owner',
+          method: 'sandbox',
+        });
+        onClose();
+        return;
+      }
+      const started = await startOwnerGitHubAuth();
+      setSecondsLeft(started.expires_in);
+      setDeviceFlow(started);
+    } catch (err: unknown) {
+      setOwnerError(
+        getApiErrorMessage(
+          err,
+          'Could not start GitHub owner authorization. Check that the backend is running and GITHUB_APP_CLIENT_ID is set.'
+        )
+      );
+    } finally {
+      setOwnerStarting(false);
+    }
+  };
+
+  const handleCancelFlow = () => {
+    setDeviceFlow(null);
+    setOwnerError('');
+  };
+
+  const handleCopyCode = async () => {
+    if (!deviceFlow) return;
+    try {
+      await navigator.clipboard.writeText(deviceFlow.user_code);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,63 +267,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="mb-4 flex items-start gap-2 rounded-lg border border-cyber/40 bg-cyber/10 p-3 text-xs text-cyber">
             <Cloud className="h-4 w-4 shrink-0 mt-0.5" />
             <span>
-              Cloud Sandbox preview session — any username and password signs
-              you into a local demo session. Nothing is sent to a backend.
+              Cloud Sandbox preview session — signs you into a local demo
+              session. Nothing is sent to a backend and GitHub is not contacted.
             </span>
           </div>
         )}
 
-        {error && (
+        {ownerError && (
           <div
             role="alert"
             className="mb-4 flex items-start gap-2 rounded-lg border border-reaper/40 bg-reaper/10 p-3 text-xs text-reaper"
           >
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor={USERNAME_ID}
-              className="block text-xs font-medium text-muted mb-1.5"
-            >
-              Username
-            </label>
-            <input
-              id={USERNAME_ID}
-              name="username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-              autoComplete="username"
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-acid transition-colors"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor={PASSWORD_ID}
-              className="block text-xs font-medium text-muted mb-1.5"
-            >
-              Password
-            </label>
-            <input
-              ref={passwordRef}
-              id={PASSWORD_ID}
-              name="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete="current-password"
-              placeholder={
-                sandboxMode ? 'Any password (sandbox only)' : 'Enter backend password'
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-acid transition-colors"
-            />
+            <span>{ownerError}</span>
           </div>
         )}
 

@@ -169,6 +169,28 @@ async def login(request: Request, response: Response, credentials: UserLogin):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user")
     return AuthService.create_tokens(user)
 
+@app.post("/api/auth/github/device", response_model=GitHubDeviceStartResponse)
+@limiter.limit(get_rate_limit("auth_login"))
+async def start_github_owner_auth(request: Request, response: Response):
+    """Start passwordless owner authentication through GitHub App authorization"""
+    try:
+        return await asyncio.to_thread(GitHubOwnerAuth.start)
+    except GitHubOwnerAuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+@app.post("/api/auth/github/device/poll", response_model=GitHubDevicePollResponse)
+@limiter.limit(get_rate_limit("auth_github_poll"))
+async def poll_github_owner_auth(
+    request: Request,
+    response: Response,
+    poll_req: GitHubDevicePollRequest,
+):
+    """Issue an owner session once GitHub approves the device authorization"""
+    try:
+        return await asyncio.to_thread(GitHubOwnerAuth.poll, poll_req.flow_id)
+    except GitHubOwnerAuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     """Handle chat messages and generate responses using the local LLM"""
