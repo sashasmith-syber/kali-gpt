@@ -256,10 +256,16 @@ const KaliGptClaude: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setAuthSession(null)}
+                  title="Sign out"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-acid/40 bg-acid/10 px-3 py-1.5 text-xs font-medium text-acid hover:bg-acid/20 transition-colors"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>{authSession.username}</span>
+                  {authSession.role === 'owner' && (
+                    <span className="rounded border border-acid/40 bg-acid/15 px-1 py-0.5 text-[10px] font-mono font-semibold uppercase leading-none">
+                      Owner
+                    </span>
+                  )}
                 </button>
               ) : (
                 <button

@@ -48,6 +48,7 @@ RATE_LIMITS = {
     "auth_login": "5/minute",
     "auth_register": "3/hour",
     "auth_refresh": "10/hour",
+    "auth_github_poll": "60/minute",
     
     # Chat endpoints - moderate limits
     "chat": "30/minute",

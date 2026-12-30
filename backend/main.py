@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
+import asyncio
 import subprocess
 import logging
 from datetime import datetime
@@ -29,6 +30,11 @@ from auth import (
     Token,
     AuthService,
     APIKeyService,
+    GitHubDevicePollRequest,
+    GitHubDevicePollResponse,
+    GitHubDeviceStartResponse,
+    GitHubOwnerAuth,
+    GitHubOwnerAuthError,
     get_current_active_user,
     get_current_admin_user,
     init_default_admin,
