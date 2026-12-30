@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lock, X, ShieldCheck, AlertCircle } from 'lucide-react';
-import { getApiErrorMessage, loginUser } from '../lib/api';
+import { Lock, X, ShieldCheck, AlertCircle, Cloud } from 'lucide-react';
+import { getApiErrorMessage, isSimulationMode, loginUser } from '../lib/api';
 import type { AuthSession } from '../types';
 
 interface AuthModalProps {
@@ -22,6 +22,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const sandboxMode = isSimulationMode();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -107,6 +108,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
+        {sandboxMode && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-cyber/40 bg-cyber/10 p-3 text-xs text-cyber">
+            <Cloud className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>
+              Cloud Sandbox preview session — any username and password signs
+              you into a local demo session. Nothing is sent to a backend.
+            </span>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -153,7 +164,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               onChange={(e) => setPassword(e.target.value)}
               required
               autoComplete="current-password"
-              placeholder="Enter backend password"
+              placeholder={
+                sandboxMode ? 'Any password (sandbox only)' : 'Enter backend password'
+              }
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-acid transition-colors"
             />
           </div>

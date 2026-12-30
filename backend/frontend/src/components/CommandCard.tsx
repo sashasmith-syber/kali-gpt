@@ -56,6 +56,11 @@ export const CommandCard: React.FC<CommandCardProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted">
           <Terminal className="h-3.5 w-3.5 text-acid" />
           <span>Suggested Command</span>
+          {suggestion.tool && (
+            <span className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-cyber">
+              {suggestion.tool}
+            </span>
+          )}
         </div>
         <span
           className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
