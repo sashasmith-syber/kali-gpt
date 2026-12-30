@@ -47,7 +47,48 @@ This guide provides instructions for securely configuring the KaliGPT backend an
    - This will regenerate a new admin password
    - **Warning:** This will reset any admin user data
 
-### 2. Desktop Defender Agent Token
+### 2. Owner Passwordless Access via GitHub App (KaliGPT)
+
+The owner/admin account (`sashasmith-syber` by default) signs in **without a password**. The
+backend uses GitHub App user authorization (OAuth device flow) and only issues an owner session
+after GitHub confirms the approving account is the configured owner **and** that the GitHub App
+authorization grants access to the protected repository.
+
+**Setup:**
+
+1. **Create a GitHub App** (GitHub → Settings → Developer settings → GitHub Apps → New GitHub App):
+   - Homepage URL: your KaliGPT URL (any valid URL works for device flow)
+   - Webhook: uncheck **Active**
+   - Optional features: enable **Device flow**
+   - Repository permissions: **Metadata: Read-only** (required to verify repository access)
+2. **Install the App** on the protected repository (`sashasmith-syber/kali-gpt`).
+3. **Copy the App's Client ID** (public identifier — no client secret is needed or stored) and set
+   it on the **backend**:
+   ```bash
+   GITHUB_APP_CLIENT_ID=<your GitHub App Client ID>
+   GITHUB_OWNER_USERNAME=sashasmith-syber     # optional, this is the default
+   GITHUB_OWNER_REPO=sashasmith-syber/kali-gpt # optional, this is the default
+   ```
+4. **Start the backend** (or restart it) and click **Sign In → Continue with GitHub** in the UI.
+   Approve the one-time code on GitHub as `@sashasmith-syber`. The header then shows the username
+   with an **OWNER** badge.
+
+**How it is enforced:**
+
+- The device code never reaches the browser; clients only receive an opaque flow id and the
+  human-readable one-time code. Each flow id is single-use and expires with GitHub's window.
+- Sessions are only issued when `GET /user` returns the configured owner login and
+  `GET /repos/{GITHUB_OWNER_REPO}` succeeds for that GitHub App token. Any other GitHub account
+  is rejected with a 403.
+- Owner accounts are created without a password hash and are refused by `/api/auth/login`, so the
+  owner role can never be obtained through password authentication. The owner username is also
+  reserved in the user store.
+- The owner role is accepted anywhere an admin role is required (`ADMIN_ROLES = {"admin", "owner"}`).
+- If `GITHUB_APP_CLIENT_ID` is not set, the owner flow fails closed with HTTP 503 and a setup hint.
+- Set a real `SECRET_KEY` (32+ chars) on the backend in production; otherwise an ephemeral key is
+  generated per process and sessions end when the backend restarts.
+
+### 3. Desktop Defender Agent Token
 
 **What Changed:**
 - The hardcoded default token `"change-me-local-token"` has been removed
@@ -146,6 +187,11 @@ Rate limiting is enabled to prevent abuse:
 SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_urlsafe(32))">
 ALLOWED_ORIGINS=https://yourdomain.com,https://admin.yourdomain.com
 
+# Owner passwordless sign-in (GitHub App with Device Flow enabled, installed on GITHUB_OWNER_REPO)
+GITHUB_APP_CLIENT_ID=<GitHub App Client ID — public, no client secret needed>
+GITHUB_OWNER_USERNAME=sashasmith-syber
+GITHUB_OWNER_REPO=sashasmith-syber/kali-gpt
+
 # Optional
 LOG_LEVEL=INFO
 LOG_FILE=kaligpt.log
@@ -164,6 +210,7 @@ DESKTOP_DEFENDER_AGENT_TOKEN=dd_your_token_here
 ## Security Checklist
 
 - [ ] Backend admin password changed from default
+- [ ] GitHub App created with Device Flow enabled, installed on the owner repository, and `GITHUB_APP_CLIENT_ID` set on the backend
 - [ ] Desktop Defender agent token configured in Electron app
 - [ ] Environment variables set for production
 - [ ] TLS/SSL configured for production
