@@ -4,7 +4,7 @@ Main FastAPI application for handling chat requests and command execution
 SECURITY HARDENED VERSION
 """
 
-from fastapi import FastAPI, HTTPException, Depends, Request, status
+from fastapi import FastAPI, HTTPException, Depends, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -149,6 +149,20 @@ async def health_check():
         "version": "2.0.0"
     }
 
+@app.post("/api/auth/login", response_model=Token)
+@limiter.limit(get_rate_limit("auth_login"))
+async def login(request: Request, response: Response, credentials: UserLogin):
+    """Authenticate a user and issue access and refresh tokens"""
+    user = AuthService.authenticate_user(credentials.username, credentials.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+        )
+    if user.disabled:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user")
+    return AuthService.create_tokens(user)
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     """Handle chat messages and generate responses using the local LLM"""
@@ -187,6 +201,7 @@ Based on the context, provide a helpful and safe response. If a command is relev
 @limiter.limit(get_rate_limit("execute"))
 async def execute_command(
     request: Request,
+    response: Response,
     execute_req: ExecuteRequest,
     current_user: UserInDB = Depends(get_current_active_user)
 ):

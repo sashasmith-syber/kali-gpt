@@ -21,6 +21,7 @@ export const CommandCard: React.FC<CommandCardProps> = ({
   onExecute,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
   const needsConfirm =
@@ -29,9 +30,15 @@ export const CommandCard: React.FC<CommandCardProps> = ({
     suggestion.risk_level === 'critical';
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(suggestion.command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(suggestion.command);
+      setCopied(true);
+      setCopyFailed(false);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 1800);
+    }
   };
 
   const handleRunClick = () => {
@@ -65,9 +72,15 @@ export const CommandCard: React.FC<CommandCardProps> = ({
           type="button"
           onClick={handleCopy}
           className="absolute right-2 top-2 rounded-md border border-border bg-card/90 p-1.5 text-muted hover:text-foreground transition-colors"
-          title="Copy command"
+          title={copyFailed ? 'Copy failed — select the command and copy manually' : 'Copy command'}
         >
-          {copied ? <Check className="h-3.5 w-3.5 text-acid" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? (
+            <Check className="h-3.5 w-3.5 text-acid" />
+          ) : copyFailed ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-reaper" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
         </button>
       </div>
 

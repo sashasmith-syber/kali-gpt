@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -16,6 +16,7 @@ import {
 import {
   API_BASE_URL,
   fetchHealth,
+  getApiErrorMessage,
   sendChatMessage,
   executeSecurityCommand,
 } from './lib/api';
@@ -56,6 +57,7 @@ const KaliGptClaude: React.FC = () => {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
 
   const checkApiConnection = async () => {
     setApiStatus('checking');
@@ -84,6 +86,8 @@ const KaliGptClaude: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    // Skip the empty welcome state so short viewports don't load scrolled past the heading.
+    if (messages.length === 0 && !loading) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
@@ -122,14 +126,13 @@ const KaliGptClaude: React.FC = () => {
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data
-          ?.detail;
       const errorText =
         status === 401
           ? 'Authentication required. Click **Sign In** in the header to authenticate with the backend.'
-          : detail ||
-            `Unable to reach backend at \`${API_BASE_URL}\`. Verify the API server is running.`;
+          : getApiErrorMessage(
+              err,
+              `Unable to reach backend at \`${API_BASE_URL}\`. Verify the API server is running.`
+            );
 
       setMessages((prev) => [
         ...prev,
@@ -169,12 +172,10 @@ const KaliGptClaude: React.FC = () => {
         },
       ]);
     } catch (err: unknown) {
-      const detail =
-        (err as { response?: { data?: { detail?: string; error?: string } } })
-          ?.response?.data?.detail ||
-        (err as { response?: { data?: { error?: string } } })?.response?.data
-          ?.error ||
-        (err as Error).message;
+      const detail = getApiErrorMessage(
+        err,
+        (err as Error).message || 'Command execution failed.'
+      );
 
       setMessages((prev) => [
         ...prev,
@@ -191,10 +192,11 @@ const KaliGptClaude: React.FC = () => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    // Enter confirms IME composition (CJK input); Safari reports it as keyCode 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    sendMessage();
   };
 
   return (
@@ -430,11 +432,12 @@ const KaliGptClaude: React.FC = () => {
         </div>
       </footer>
 
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={setAuthSession}
-      />
+      {authModalOpen && (
+        <AuthModal
+          onClose={closeAuthModal}
+          onAuthenticated={setAuthSession}
+        />
+      )}
     </div>
   );
 };

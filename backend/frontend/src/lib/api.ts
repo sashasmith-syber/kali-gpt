@@ -51,6 +51,33 @@ export async function sendChatMessage(
   return data;
 }
 
+interface ApiErrorBody {
+  detail?: unknown;
+  error?: unknown;
+}
+
+function flattenDetail(detail: unknown): string | undefined {
+  if (typeof detail === 'string' && detail.length > 0) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) =>
+        typeof item === 'string' ? item : (item as { msg?: unknown })?.msg
+      )
+      .filter((msg): msg is string => typeof msg === 'string' && msg.length > 0);
+    return messages.length > 0 ? messages.join('. ') : undefined;
+  }
+  if (detail && typeof detail === 'object' && 'msg' in detail) {
+    const msg = (detail as { msg?: unknown }).msg;
+    return typeof msg === 'string' && msg.length > 0 ? msg : undefined;
+  }
+  return undefined;
+}
+
+export function getApiErrorMessage(err: unknown, fallback: string): string {
+  const data = (err as { response?: { data?: ApiErrorBody } })?.response?.data;
+  return flattenDetail(data?.detail) ?? flattenDetail(data?.error) ?? fallback;
+}
+
 export async function executeSecurityCommand(
   command: string,
   context: SecurityContext,

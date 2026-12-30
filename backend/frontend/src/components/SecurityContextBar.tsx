@@ -17,6 +17,7 @@ export const SecurityContextBar: React.FC<SecurityContextBarProps> = ({
         <Crosshair className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
         <input
           type="text"
+          aria-label="Target"
           placeholder="Target (e.g., 192.168.1.0/24)"
           value={context.target || ''}
           onChange={(e) => onChange({ ...context, target: e.target.value })}
@@ -28,6 +29,7 @@ export const SecurityContextBar: React.FC<SecurityContextBarProps> = ({
         <FolderGit2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
         <input
           type="text"
+          aria-label="Scope"
           placeholder="Scope (e.g., web-app-pentest)"
           value={context.scope || ''}
           onChange={(e) => onChange({ ...context, scope: e.target.value })}
