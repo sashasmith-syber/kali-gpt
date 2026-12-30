@@ -4,6 +4,8 @@ import type {
   ChatResponse,
   CommandSuggestion,
   ExecuteResponse,
+  GitHubDevicePollResult,
+  GitHubDeviceStart,
   HealthResponse,
   LoginResponse,
   Message,
@@ -26,7 +28,9 @@ const CLOUD_PREVIEW_HOST_SUFFIXES = [
 const SIMULATION_DELAY_MIN_MS = 250;
 const SIMULATION_DELAY_MAX_MS = 450;
 const SANDBOX_SESSION_TOKEN = 'demo-sandbox-token';
+const SANDBOX_OWNER_USERNAME = 'sashasmith-syber';
 const DEFAULT_SANDBOX_TARGET = '192.168.1.10';
+const GITHUB_AUTH_TIMEOUT_MS = 15000;
 const SANDBOX_BANNER = '[CLOUD SANDBOX SIMULATION — NO LIVE PACKETS SENT]';
 
 export function isCloudPreviewHost(): boolean {
@@ -368,6 +372,52 @@ export async function loginUser(
   const client = createApiClient();
   const { data } = await client.post('/api/auth/login', { username, password });
   return data as LoginResponse;
+}
+
+export async function startOwnerGitHubAuth(): Promise<GitHubDeviceStart> {
+  if (isSimulationMode()) {
+    throw new Error(
+      'Owner GitHub authorization is verified by the FastAPI backend. Switch to the live backend to use it.'
+    );
+  }
+  const client = createApiClient();
+  const { data } = await client.post(
+    '/api/auth/github/device',
+    undefined,
+    { timeout: GITHUB_AUTH_TIMEOUT_MS }
+  );
+  return data as GitHubDeviceStart;
+}
+
+export async function pollOwnerGitHubAuth(
+  flowId: string
+): Promise<GitHubDevicePollResult> {
+  if (isSimulationMode()) {
+    throw new Error(
+      'Owner GitHub authorization is verified by the FastAPI backend. Switch to the live backend to use it.'
+    );
+  }
+  const client = createApiClient();
+  const { data } = await client.post(
+    '/api/auth/github/device/poll',
+    { flow_id: flowId },
+    { timeout: GITHUB_AUTH_TIMEOUT_MS }
+  );
+  return data as GitHubDevicePollResult;
+}
+
+export async function startSandboxOwnerSession(): Promise<LoginResponse> {
+  await waitForSimulation();
+  return {
+    access_token: SANDBOX_SESSION_TOKEN,
+    refresh_token: 'demo-sandbox-refresh-token',
+    token_type: 'bearer',
+    expires_in: 3600,
+    username: SANDBOX_OWNER_USERNAME,
+    role: 'owner',
+    sandbox: true,
+    session_label: 'Cloud sandbox demo owner session — not verified by GitHub',
+  };
 }
 
 export async function sendChatMessage(
