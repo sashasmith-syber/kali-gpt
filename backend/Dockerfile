@@ -21,10 +21,14 @@ RUN apt-get update && apt-get install -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Create venv and install Python dependencies (Kali forbids system-wide pip install)
+# Create venv outside /app so bind-mounts don\'t wipe it
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+
+# Install Python dependencies into the venv (Kali forbids system-wide pip install)
 COPY requirements.txt .
-RUN python3 -m venv /app/venv && \
-    /app/venv/bin/pip install --no-cache-dir -r requirements.txt
+RUN python3 -m venv "$VIRTUAL_ENV" && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
 COPY . .
@@ -33,4 +37,6 @@ COPY . .
 EXPOSE 8000
 
 # Run the application with venv Python
-CMD ["/app/venv/bin/python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+
