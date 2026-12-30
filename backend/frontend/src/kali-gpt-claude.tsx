@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Shield,
   Send,
   Trash2,
-  RefreshCw,
   LogIn,
   LogOut,
   Bot,
@@ -16,13 +15,22 @@ import {
 import {
   API_BASE_URL,
   fetchHealth,
+  getApiErrorMessage,
   sendChatMessage,
   executeSecurityCommand,
+  setApiMode,
 } from './lib/api';
+import { ApiStatusPill } from './components/ApiStatusPill';
 import { AuthModal } from './components/AuthModal';
 import { CommandCard } from './components/CommandCard';
 import { SecurityContextBar } from './components/SecurityContextBar';
 import type { ApiStatus, AuthSession, Message, SecurityContext } from './types';
+
+function statusFromHealth(data: { status?: string }): ApiStatus {
+  if (data.status === 'healthy') return 'connected';
+  if (data.status === 'simulation') return 'simulation';
+  return 'disconnected';
+}
 
 const QUICK_PROMPTS = [
   {
@@ -56,24 +64,35 @@ const KaliGptClaude: React.FC = () => {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
 
-  const checkApiConnection = async () => {
+  const checkApiConnection = useCallback(async () => {
     setApiStatus('checking');
     try {
       const data = await fetchHealth();
-      setApiStatus(data.status === 'healthy' ? 'connected' : 'disconnected');
+      setApiStatus(statusFromHealth(data));
     } catch {
       setApiStatus('disconnected');
     }
-  };
+  }, []);
+
+  const switchToCloudPreview = useCallback(() => {
+    setApiMode('simulation');
+    setAuthSession(null);
+    void checkApiConnection();
+  }, [checkApiConnection]);
+
+  const retryLiveApi = useCallback(() => {
+    setApiMode('live');
+    setAuthSession(null);
+    void checkApiConnection();
+  }, [checkApiConnection]);
 
   useEffect(() => {
     let active = true;
     fetchHealth()
       .then((data) => {
-        if (active) {
-          setApiStatus(data.status === 'healthy' ? 'connected' : 'disconnected');
-        }
+        if (active) setApiStatus(statusFromHealth(data));
       })
       .catch(() => {
         if (active) setApiStatus('disconnected');
@@ -84,6 +103,8 @@ const KaliGptClaude: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    // Skip the empty welcome state so short viewports don't load scrolled past the heading.
+    if (messages.length === 0 && !loading) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
@@ -122,14 +143,14 @@ const KaliGptClaude: React.FC = () => {
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data
-          ?.detail;
+      const unreachableHint =
+        apiStatus === 'disconnected'
+          ? `Unable to reach the FastAPI backend at \`${API_BASE_URL}\`. Start it locally, or choose **Switch to Cloud Preview Mode** in the status pill to continue with the sandbox simulator.`
+          : `Unable to reach backend at \`${API_BASE_URL}\`. Verify the API server is running.`;
       const errorText =
         status === 401
           ? 'Authentication required. Click **Sign In** in the header to authenticate with the backend.'
-          : detail ||
-            `Unable to reach backend at \`${API_BASE_URL}\`. Verify the API server is running.`;
+          : getApiErrorMessage(err, unreachableHint);
 
       setMessages((prev) => [
         ...prev,
@@ -169,12 +190,10 @@ const KaliGptClaude: React.FC = () => {
         },
       ]);
     } catch (err: unknown) {
-      const detail =
-        (err as { response?: { data?: { detail?: string; error?: string } } })
-          ?.response?.data?.detail ||
-        (err as { response?: { data?: { error?: string } } })?.response?.data
-          ?.error ||
-        (err as Error).message;
+      const detail = getApiErrorMessage(
+        err,
+        (err as Error).message || 'Command execution failed.'
+      );
 
       setMessages((prev) => [
         ...prev,
@@ -191,10 +210,11 @@ const KaliGptClaude: React.FC = () => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    // Enter confirms IME composition (CJK input); Safari reports it as keyCode 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    sendMessage();
   };
 
   return (
@@ -222,30 +242,15 @@ const KaliGptClaude: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={checkApiConnection}
-                title={`API: ${API_BASE_URL} (click to refresh)`}
-                className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted hover:text-foreground transition-colors"
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    apiStatus === 'connected'
-                      ? 'bg-acid shadow-[0_0_8px_hsl(100_100%_55%)]'
-                      : apiStatus === 'checking'
-                      ? 'bg-amber-400 animate-pulse'
-                      : 'bg-reaper'
-                  }`}
-                />
-                <span>
-                  {apiStatus === 'connected'
-                    ? 'API Connected'
-                    : apiStatus === 'checking'
-                    ? 'Checking...'
-                    : 'Disconnected'}
-                </span>
-                <RefreshCw className="h-3 w-3 opacity-70" />
-              </button>
+              <ApiStatusPill
+                status={apiStatus}
+                apiBaseUrl={API_BASE_URL}
+                onRefresh={() => {
+                  void checkApiConnection();
+                }}
+                onSwitchToCloud={switchToCloudPreview}
+                onRetryLive={retryLiveApi}
+              />
 
               {authSession ? (
                 <button
@@ -430,11 +435,12 @@ const KaliGptClaude: React.FC = () => {
         </div>
       </footer>
 
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={setAuthSession}
-      />
+      {authModalOpen && (
+        <AuthModal
+          onClose={closeAuthModal}
+          onAuthenticated={setAuthSession}
+        />
+      )}
     </div>
   );
 };

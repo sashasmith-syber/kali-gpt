@@ -370,7 +370,7 @@ def init_default_admin():
         
         admin_user = UserInDB(
             username="admin",
-            email="admin@kaligpt.local",
+            email="admin@kaligpt.dev",
             full_name="Administrator",
             hashed_password=PasswordHasher.hash_password(default_password),
             role="admin",

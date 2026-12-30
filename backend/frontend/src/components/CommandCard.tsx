@@ -21,6 +21,7 @@ export const CommandCard: React.FC<CommandCardProps> = ({
   onExecute,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
   const needsConfirm =
@@ -29,9 +30,15 @@ export const CommandCard: React.FC<CommandCardProps> = ({
     suggestion.risk_level === 'critical';
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(suggestion.command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(suggestion.command);
+      setCopied(true);
+      setCopyFailed(false);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 1800);
+    }
   };
 
   const handleRunClick = () => {
@@ -49,6 +56,11 @@ export const CommandCard: React.FC<CommandCardProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted">
           <Terminal className="h-3.5 w-3.5 text-acid" />
           <span>Suggested Command</span>
+          {suggestion.tool && (
+            <span className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-cyber">
+              {suggestion.tool}
+            </span>
+          )}
         </div>
         <span
           className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
@@ -65,9 +77,15 @@ export const CommandCard: React.FC<CommandCardProps> = ({
           type="button"
           onClick={handleCopy}
           className="absolute right-2 top-2 rounded-md border border-border bg-card/90 p-1.5 text-muted hover:text-foreground transition-colors"
-          title="Copy command"
+          title={copyFailed ? 'Copy failed — select the command and copy manually' : 'Copy command'}
         >
-          {copied ? <Check className="h-3.5 w-3.5 text-acid" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? (
+            <Check className="h-3.5 w-3.5 text-acid" />
+          ) : copyFailed ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-reaper" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
         </button>
       </div>
 
