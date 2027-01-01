@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage } = require("electron");
 const path = require("path");
 
 let storePromise;
@@ -9,7 +9,6 @@ async function getStore() {
         name: "desktop-defender-config",
         defaults: {
           agentBaseUrl: "http://127.0.0.1:8787"
-          // Note: No default agentToken - user must configure this securely
         }
       });
     });
@@ -17,14 +16,41 @@ async function getStore() {
   return storePromise;
 }
 
-// Security warning if token not configured
+function readAgentToken(store) {
+  const encrypted = store.get("agentTokenEncrypted");
+  if (encrypted && safeStorage?.isEncryptionAvailable?.()) {
+    try {
+      return safeStorage.decryptString(Buffer.from(encrypted, "base64"));
+    } catch {
+      return "";
+    }
+  }
+  const legacy = store.get("agentToken");
+  if (typeof legacy === "string" && legacy.length > 0) {
+    if (safeStorage?.isEncryptionAvailable?.()) {
+      store.set("agentTokenEncrypted", safeStorage.encryptString(legacy).toString("base64"));
+      store.delete("agentToken");
+    }
+    return legacy;
+  }
+  return "";
+}
+
+function writeAgentToken(store, token) {
+  if (safeStorage?.isEncryptionAvailable?.()) {
+    store.set("agentTokenEncrypted", safeStorage.encryptString(token).toString("base64"));
+    store.delete("agentToken");
+  } else {
+    store.set("agentToken", token);
+  }
+}
+
 async function checkSecurityConfig() {
   const store = await getStore();
-  const token = store.get("agentToken");
+  const token = readAgentToken(store);
   if (!token) {
-    console.warn("⚠️  SECURITY WARNING: Agent token not configured!");
-    console.warn("⚠️  Please configure a secure token before using Desktop Defender.");
-    console.warn("⚠️  The agent token can be found in the agent startup logs or ~/.desktop-defender-agent-token");
+    console.warn("SECURITY WARNING: Agent token not configured.");
+    console.warn("Configure the token stored in ~/.desktop-defender-agent-token (mode 0600).");
     return false;
   }
   return true;
@@ -69,7 +95,6 @@ function createWindow() {
     }
   });
 
-  // Block navigation away from the app and deny all new windows
   win.webContents.on("will-navigate", (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault();
   });
@@ -92,7 +117,7 @@ app.whenReady().then(async () => {
     const store = await getStore();
     return {
       agentBaseUrl: store.get("agentBaseUrl"),
-      agentToken: store.get("agentToken")
+      agentToken: readAgentToken(store)
     };
   });
 
@@ -110,7 +135,7 @@ app.whenReady().then(async () => {
       if (typeof payload.agentToken !== "string" || payload.agentToken.length === 0 || payload.agentToken.length > 512) {
         return { ok: false, error: "Invalid agentToken" };
       }
-      store.set("agentToken", payload.agentToken);
+      writeAgentToken(store, payload.agentToken);
     }
     return { ok: true };
   });
