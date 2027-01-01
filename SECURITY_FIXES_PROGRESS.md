@@ -1,92 +1,13 @@
-# Security Fixes Implementation Progress
+# Security Remediation Status
 
-**Started:** 2024
-**Status:** 🟡 In Progress
+This document supersedes earlier draft progress checklists and reflects the verified security posture of the repository.
 
----
+## Completed Hardening Controls
 
-## Phase 1: Fix Command Injection (CRITICAL) ⏳
-
-- [ ] Replace `shell=True` with `shlex.split()`
-- [ ] Use subprocess with list arguments
-- [ ] Add strict command validation
-- [ ] Implement command argument validation
-- [ ] Add path traversal protection
-- [ ] Test command execution safety
-
-**Status:** Starting...
-
----
-
-## Phase 2: Implement Authentication (CRITICAL)
-
-- [ ] Create auth.py module
-- [ ] Add JWT token generation
-- [ ] Implement password hashing
-- [ ] Create user models
-- [ ] Add login/register endpoints
-- [ ] Add authentication middleware
-- [ ] Protect endpoints with auth
-
-**Status:** Pending
-
----
-
-## Phase 3: Add Rate Limiting (HIGH)
-
-- [ ] Install slowapi
-- [ ] Configure rate limits
-- [ ] Add IP-based limiting
-- [ ] Add user-based limiting
-- [ ] Test rate limit enforcement
-
-**Status:** Pending
-
----
-
-## Phase 4: Enhanced Input Validation (HIGH)
-
-- [ ] Create validators.py
-- [ ] Add Pydantic validators
-- [ ] Implement IP validation
-- [ ] Add command argument validation
-- [ ] Add length limits
-
-**Status:** Pending
-
----
-
-## Phase 5: Security Headers & CORS (MEDIUM)
-
-- [ ] Restrict CORS origins
-- [ ] Add security headers
-- [ ] Implement CSRF protection
-- [ ] Add request size limits
-
-**Status:** Pending
-
----
-
-## Phase 6: Logging & Monitoring (MEDIUM)
-
-- [ ] Implement structured logging
-- [ ] Add log rotation
-- [ ] Sanitize sensitive data
-- [ ] Create audit trail
-
-**Status:** Pending
-
----
-
-## Testing Checklist
-
-- [ ] Test command injection prevention
-- [ ] Test authentication flow
-- [ ] Test rate limiting
-- [ ] Test input validation
-- [ ] Test CORS restrictions
-- [ ] Test logging functionality
-
----
-
-**Last Updated:** Starting implementation
+- [x] **Container isolation**: Removed `/var/run/docker.sock` mount, bound Docker Compose ports to `127.0.0.1`, added non-root container users, `cap_drop: [ALL]`, `no-new-privileges:true`, read-only root filesystems, and `.dockerignore` files.
+- [x] **Authentication & RBAC**: Protected `/api/chat` with active-user JWT auth and rate limiting; protected all `/net-reaper/*` endpoints with authentication and admin/owner RBAC for mutating/scan operations.
+- [x] **Server-side authorization grants**: Replaced client-only `context.authorization` trust on `/api/execute` with SQLite-backed, scoped, expiring authorization grants managed via `/api/authorizations`.
+- [x] **Strict command validation**: Removed arbitrary file-read (`cat`, `grep`), arbitrary code execution (`msfconsole`, `nmap --script`), and file-write flags (`-o`, `-oN`, `-oX`, `-w`); enforced target binding against the authorized target and path-traversal blocking.
+- [x] **Credential & secret hygiene**: Removed all plaintext password/token logging in `backend/auth.py` and `desktop-defender/agent/main.py`; hashed API keys with SHA-256; added `safeStorage` encryption for Desktop Defender token storage; enforced `SECRET_KEY` fail-closed check in production.
+- [x] **Fail-closed Net Reaper activation**: Disabled offensive profiles and active counter-scanning by default (`ALLOW_OFFENSIVE_PROFILES=false`, `ALLOW_ACTIVE_COUNTER_SCAN=false`); removed `activate_offensive_mode.py` and checked-in JSON test/activation artifacts.
+- [x] **Enforceable CI gates**: Removed `|| true` from `pip-audit` and `npm audit`, added blocking Python security tests and frontend lint/build checks, and expanded CycloneDX SBOM generation across Python and Node components.
