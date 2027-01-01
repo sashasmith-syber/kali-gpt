@@ -18,7 +18,7 @@ PyJWT[crypto]==2.15.1
 cryptography==43.0.3       # explicit pin to prevent transitive downgrade attacks
 
 # Replaced EOL passlib[bcrypt] with standalone bcrypt (used directly in auth.py)
-bcrypt==4.2.1              # pin to avoid downgrade to vulnerable <4.x
+bcrypt==5.1.0              # pin to avoid downgrade to vulnerable <4.x
 
 # Rate limiting
 slowapi==0.1.10
