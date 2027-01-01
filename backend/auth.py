@@ -1,22 +1,28 @@
 """
 Authentication and authorization module for KaliGPT
-Implements JWT-based authentication with secure password hashing
+Implements JWT-based authentication, persistent SQLite identity storage,
+hashed API keys, and scoped, expiring server-side authorization grants.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any, Literal, Union
-import bcrypt
-import jwt
-from jwt.exceptions import InvalidTokenError
-from fastapi import Depends, HTTPException, status, Header
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Optional, Dict, Any, List, Literal, Union
+import hashlib
+import ipaddress
+import json
+import logging
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
-import logging
+
+import bcrypt
+import jwt
+from jwt.exceptions import InvalidTokenError
+from fastapi import Depends, HTTPException, Request, status, Header
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, EmailStr, Field, field_validator
 import requests
 
 logger = logging.getLogger(__name__)
@@ -25,10 +31,17 @@ _PLACEHOLDER_SECRET = "your-secret-key-here-change-this-in-production"
 
 
 def _load_secret_key() -> str:
-    """Use a configured SECRET_KEY when it is real, otherwise an ephemeral per-process key."""
+    """Use a configured SECRET_KEY when valid; fail closed in production."""
     configured = os.getenv("SECRET_KEY", "").strip()
     if len(configured) >= 32 and configured != _PLACEHOLDER_SECRET:
         return configured
+
+    is_production = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+    if is_production:
+        raise RuntimeError(
+            "SECRET_KEY must be set to a cryptographically strong value (>= 32 chars) in production."
+        )
+
     if configured:
         logger.warning(
             "Ignoring SECRET_KEY: it must be at least 32 characters and not the example placeholder"
@@ -39,8 +52,8 @@ def _load_secret_key() -> str:
 # Security configuration
 SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60
-REFRESH_TOKEN_EXPIRE_DAYS = 7
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 
 # Owner access configuration (passwordless, verified through GitHub App user authorization)
 OWNER_ROLE = "owner"
@@ -88,15 +101,15 @@ class User(BaseModel):
     email: EmailStr
     full_name: Optional[str] = None
     disabled: bool = False
-    role: str = "user"  # user, admin
-    created_at: datetime = Field(default_factory=datetime.now)
+    role: str = "user"  # user, admin, owner
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator('username')
+    @field_validator("username")
     @classmethod
     def username_alphanumeric(cls, v: str) -> str:
-        if not v.replace('_', '').replace('-', '').isalnum():
-            raise ValueError('Username must be alphanumeric (with _ or - allowed)')
+        if not v.replace("_", "").replace("-", "").isalnum():
+            raise ValueError("Username must be alphanumeric (with _ or - allowed)")
         return v
 
 
@@ -113,17 +126,17 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=8, max_length=72)
     full_name: Optional[str] = None
 
-    @field_validator('password')
+    @field_validator("password")
     @classmethod
     def password_strength(cls, v: str) -> str:
         if len(v) < 8:
-            raise ValueError('Password must be at least 8 characters')
+            raise ValueError("Password must be at least 8 characters")
         if not any(c.isupper() for c in v):
-            raise ValueError('Password must contain at least one uppercase letter')
+            raise ValueError("Password must contain at least one uppercase letter")
         if not any(c.islower() for c in v):
-            raise ValueError('Password must contain at least one lowercase letter')
+            raise ValueError("Password must contain at least one lowercase letter")
         if not any(c.isdigit() for c in v):
-            raise ValueError('Password must contain at least one digit')
+            raise ValueError("Password must contain at least one digit")
         return v
 
 
@@ -179,8 +192,9 @@ class TokenData(BaseModel):
 
 
 class APIKey(BaseModel):
-    """API Key model"""
-    key: str
+    """API Key metadata model (raw key is only returned once upon creation)"""
+    key_id: str
+    key: Optional[str] = None
     name: str
     user: str
     created_at: datetime
@@ -188,9 +202,266 @@ class APIKey(BaseModel):
     is_active: bool = True
 
 
-# In-memory storage (replace with database in production)
-users_db: Dict[str, UserInDB] = {}
-api_keys_db: Dict[str, APIKey] = {}
+class AuthorizationGrantCreate(BaseModel):
+    """Request model for creating a scoped, expiring execution authorization grant"""
+    username: str = Field(..., min_length=3, max_length=50)
+    target: str = Field(..., min_length=1, max_length=253)
+    scope: str = Field(..., min_length=1, max_length=200)
+    allowed_tools: List[str] = Field(default_factory=lambda: ["nmap"])
+    expires_in_minutes: int = Field(default=60, ge=1, le=1440)
+
+
+class AuthorizationGrant(BaseModel):
+    """Server-side verified authorization grant for security tool execution"""
+    grant_id: str
+    username: str
+    target: str
+    scope: str
+    allowed_tools: List[str]
+    granted_by: str
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool = False
+
+
+def _default_db_path() -> str:
+    explicit = os.getenv("KALIGPT_DB_PATH", "").strip()
+    if explicit:
+        return explicit
+    data_dir = os.getenv("KALIGPT_DATA_DIR", "").strip()
+    if data_dir:
+        os.makedirs(data_dir, exist_ok=True)
+        return os.path.join(data_dir, "kaligpt.db")
+    base_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    os.makedirs(base_dir, exist_ok=True)
+    return os.path.join(base_dir, "kaligpt.db")
+
+
+class IdentityStore:
+    """Thread-safe SQLite store for users, hashed API keys, and authorization grants."""
+
+    def __init__(self, db_path: Optional[str] = None):
+        self._db_path = db_path or _default_db_path()
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    email TEXT UNIQUE NOT NULL,
+                    full_name TEXT,
+                    hashed_password TEXT,
+                    role TEXT NOT NULL DEFAULT 'user',
+                    auth_provider TEXT NOT NULL DEFAULT 'password',
+                    disabled INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE TABLE IF NOT EXISTS api_keys (
+                    key_id TEXT PRIMARY KEY,
+                    key_hash TEXT UNIQUE NOT NULL,
+                    name TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS authorization_grants (
+                    grant_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    allowed_tools_json TEXT NOT NULL,
+                    granted_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            self._conn.commit()
+
+    def upsert_user(self, user: UserInDB) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO users (
+                    username, email, full_name, hashed_password, role,
+                    auth_provider, disabled, created_at, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(username) DO UPDATE SET
+                    email=excluded.email,
+                    full_name=excluded.full_name,
+                    hashed_password=excluded.hashed_password,
+                    role=excluded.role,
+                    auth_provider=excluded.auth_provider,
+                    disabled=excluded.disabled,
+                    metadata_json=excluded.metadata_json
+                """,
+                (
+                    user.username,
+                    str(user.email),
+                    user.full_name,
+                    user.hashed_password,
+                    user.role,
+                    user.auth_provider,
+                    int(user.disabled),
+                    user.created_at.isoformat(),
+                    json.dumps(user.metadata),
+                ),
+            )
+            self._conn.commit()
+
+    def get_user(self, username: str) -> Optional[UserInDB]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM users WHERE username = ?", (username,)
+            ).fetchone()
+        if not row:
+            return None
+        return UserInDB(
+            username=row["username"],
+            email=row["email"],
+            full_name=row["full_name"],
+            hashed_password=row["hashed_password"],
+            role=row["role"],
+            auth_provider=row["auth_provider"],
+            disabled=bool(row["disabled"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            metadata=json.loads(row["metadata_json"] or "{}"),
+        )
+
+    def email_exists(self, email: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM users WHERE lower(email) = lower(?)", (email,)
+            ).fetchone()
+        return row is not None
+
+    def insert_api_key(
+        self,
+        key_id: str,
+        key_hash: str,
+        name: str,
+        username: str,
+        created_at: datetime,
+        expires_at: Optional[datetime],
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO api_keys (key_id, key_hash, name, username, created_at, expires_at, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    key_id,
+                    key_hash,
+                    name,
+                    username,
+                    created_at.isoformat(),
+                    expires_at.isoformat() if expires_at else None,
+                ),
+            )
+            self._conn.commit()
+
+    def get_api_key_by_hash(self, key_hash: str) -> Optional[APIKey]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)
+            ).fetchone()
+        if not row:
+            return None
+        return APIKey(
+            key_id=row["key_id"],
+            key=None,
+            name=row["name"],
+            user=row["username"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            expires_at=datetime.fromisoformat(row["expires_at"]) if row["expires_at"] else None,
+            is_active=bool(row["is_active"]),
+        )
+
+    def revoke_api_key_by_hash(self, key_hash: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE api_keys SET is_active = 0 WHERE key_hash = ? AND is_active = 1",
+                (key_hash,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def insert_grant(self, grant: AuthorizationGrant) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO authorization_grants (
+                    grant_id, username, target, scope, allowed_tools_json,
+                    granted_by, created_at, expires_at, revoked
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    grant.grant_id,
+                    grant.username,
+                    grant.target,
+                    grant.scope,
+                    json.dumps(grant.allowed_tools),
+                    grant.granted_by,
+                    grant.created_at.isoformat(),
+                    grant.expires_at.isoformat(),
+                    int(grant.revoked),
+                ),
+            )
+            self._conn.commit()
+
+    def list_grants(self, username: Optional[str] = None) -> List[AuthorizationGrant]:
+        with self._lock:
+            if username:
+                rows = self._conn.execute(
+                    "SELECT * FROM authorization_grants WHERE username = ? ORDER BY created_at DESC",
+                    (username,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM authorization_grants ORDER BY created_at DESC"
+                ).fetchall()
+        return [
+            AuthorizationGrant(
+                grant_id=row["grant_id"],
+                username=row["username"],
+                target=row["target"],
+                scope=row["scope"],
+                allowed_tools=json.loads(row["allowed_tools_json"]),
+                granted_by=row["granted_by"],
+                created_at=datetime.fromisoformat(row["created_at"]),
+                expires_at=datetime.fromisoformat(row["expires_at"]),
+                revoked=bool(row["revoked"]),
+            )
+            for row in rows
+        ]
+
+    def revoke_grant(self, grant_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE authorization_grants SET revoked = 1 WHERE grant_id = ? AND revoked = 0",
+                (grant_id,),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+
+identity_store = IdentityStore()
+
+
+def configure_identity_store(db_path: str) -> IdentityStore:
+    """Reconfigure the module-level identity store (e.g. for isolated tests)."""
+    global identity_store
+    identity_store = IdentityStore(db_path=db_path)
+    return identity_store
 
 
 class PasswordHasher:
@@ -242,33 +513,34 @@ class TokenManager:
         try:
             payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
 
-            # Check token type
             if payload.get("type") != token_type:
                 return None
 
             username: Optional[str] = payload.get("sub")
             role: Optional[str] = payload.get("role")
             exp_ts = payload.get("exp")
-            exp: Optional[datetime] = datetime.fromtimestamp(exp_ts, tz=timezone.utc) if exp_ts else None
+            exp: Optional[datetime] = (
+                datetime.fromtimestamp(exp_ts, tz=timezone.utc) if exp_ts else None
+            )
 
             if username is None:
                 return None
 
             return TokenData(username=username, role=role, exp=exp)
 
-        except InvalidTokenError as e:
-            logger.error(f"Token verification failed: {str(e)}")
+        except InvalidTokenError:
+            logger.warning("JWT token verification failed")
             return None
 
 
 class AuthService:
-    """Authentication service"""
-    
+    """Authentication service backed by persistent SQLite storage"""
+
     @staticmethod
     def get_user(username: str) -> Optional[UserInDB]:
         """Get user from database"""
-        return users_db.get(username)
-    
+        return identity_store.get_user(username)
+
     @staticmethod
     def authenticate_user(username: str, password: str) -> Optional[UserInDB]:
         """Authenticate user with username and password (owner accounts are GitHub-only)"""
@@ -278,38 +550,33 @@ class AuthService:
         if not PasswordHasher.verify_password(password, user.hashed_password):
             return None
         return user
-    
+
     @staticmethod
-    def create_user(user_data: UserCreate) -> UserInDB:
+    def create_user(user_data: UserCreate, role: str = "user") -> UserInDB:
         """Create new user"""
-        # Check if user already exists
-        if user_data.username in users_db:
+        if identity_store.get_user(user_data.username) is not None:
             raise ValueError("Username already exists")
 
-        # The owner username is reserved for GitHub-verified owner access
         if user_data.username.casefold() == get_owner_github_username().casefold():
             raise ValueError("Username is reserved for GitHub-backed owner access")
-        
-        # Check if email already exists
-        for user in users_db.values():
-            if user.email == user_data.email:
-                raise ValueError("Email already exists")
-        
-        # Create user
+
+        if identity_store.email_exists(str(user_data.email)):
+            raise ValueError("Email already exists")
+
         hashed_password = PasswordHasher.hash_password(user_data.password)
         user = UserInDB(
             username=user_data.username,
             email=user_data.email,
             full_name=user_data.full_name,
             hashed_password=hashed_password,
-            role="user",
-            disabled=False
+            role=role,
+            disabled=False,
         )
-        
-        users_db[user.username] = user
-        logger.info(f"User created: {user.username}")
+
+        identity_store.upsert_user(user)
+        logger.info("User created: %s", user.username)
         return user
-    
+
     @staticmethod
     def create_tokens(user: UserInDB) -> Token:
         """Create access and refresh tokens for user"""
@@ -319,7 +586,7 @@ class AuthService:
         refresh_token = TokenManager.create_refresh_token(
             data={"sub": user.username, "role": user.role}
         )
-        
+
         return Token(
             access_token=access_token,
             refresh_token=refresh_token,
@@ -334,23 +601,20 @@ class AuthService:
         github_user_id: int,
         github_email: Optional[str] = None,
     ) -> UserInDB:
-        """Create or refresh the owner account after GitHub App authorization succeeded.
-
-        This is the only path that can grant the owner role, and owner accounts
-        never store a password hash so they can never use password login.
-        """
+        """Create or refresh the owner account after GitHub App authorization succeeded."""
         metadata = {
             "github_login": github_login,
             "github_user_id": github_user_id,
             "auth_provider": "github_app",
         }
-        existing = users_db.get(github_login)
+        existing = identity_store.get_user(github_login)
         if existing:
             existing.role = OWNER_ROLE
             existing.disabled = False
             existing.hashed_password = None
             existing.auth_provider = "github_app"
             existing.metadata = {**existing.metadata, **metadata}
+            identity_store.upsert_user(existing)
             return existing
 
         owner = UserInDB(
@@ -363,65 +627,141 @@ class AuthService:
             disabled=False,
             metadata=metadata,
         )
-        users_db[github_login] = owner
+        identity_store.upsert_user(owner)
         return owner
 
 
 class APIKeyService:
-    """API Key management service"""
-    
+    """API Key management service storing only SHA-256 digests at rest"""
+
+    @staticmethod
+    def _hash_key(raw_key: str) -> str:
+        return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
     @staticmethod
     def generate_api_key() -> str:
         """Generate a secure API key"""
         return f"kgpt_{secrets.token_urlsafe(32)}"
-    
+
     @staticmethod
     def create_api_key(user: str, name: str, expires_days: Optional[int] = None) -> APIKey:
-        """Create new API key for user"""
-        key = APIKeyService.generate_api_key()
-        
-        expires_at = None
-        if expires_days:
-            expires_at = datetime.now() + timedelta(days=expires_days)
-        
-        api_key = APIKey(
-            key=key,
+        """Create new API key for user; raw key is returned once and never stored."""
+        raw_key = APIKeyService.generate_api_key()
+        key_id = f"key_{secrets.token_hex(8)}"
+        now = datetime.now(timezone.utc)
+        expires_at = now + timedelta(days=expires_days) if expires_days else None
+
+        identity_store.insert_api_key(
+            key_id=key_id,
+            key_hash=APIKeyService._hash_key(raw_key),
+            name=name,
+            username=user,
+            created_at=now,
+            expires_at=expires_at,
+        )
+        logger.info("API key %s created for user: %s", key_id, user)
+        return APIKey(
+            key_id=key_id,
+            key=raw_key,
             name=name,
             user=user,
-            created_at=datetime.now(),
+            created_at=now,
             expires_at=expires_at,
-            is_active=True
+            is_active=True,
         )
-        
-        api_keys_db[key] = api_key
-        logger.info(f"API key created for user: {user}")
-        return api_key
-    
+
     @staticmethod
-    def verify_api_key(key: str) -> Optional[APIKey]:
-        """Verify API key"""
-        api_key = api_keys_db.get(key)
-        
-        if not api_key:
+    def verify_api_key(raw_key: str) -> Optional[APIKey]:
+        """Verify API key by comparing SHA-256 digest"""
+        api_key = identity_store.get_api_key_by_hash(APIKeyService._hash_key(raw_key))
+        if not api_key or not api_key.is_active:
             return None
-        
-        if not api_key.is_active:
+        if api_key.expires_at and datetime.now(timezone.utc) > api_key.expires_at:
             return None
-        
-        if api_key.expires_at and datetime.now() > api_key.expires_at:
-            return None
-        
         return api_key
-    
+
     @staticmethod
-    def revoke_api_key(key: str) -> bool:
-        """Revoke API key"""
-        api_key = api_keys_db.get(key)
-        if api_key:
-            api_key.is_active = False
-            logger.info(f"API key revoked: {key[:10]}...")
-            return True
+    def revoke_api_key(raw_key: str) -> bool:
+        """Revoke API key without logging any key material"""
+        revoked = identity_store.revoke_api_key_by_hash(APIKeyService._hash_key(raw_key))
+        if revoked:
+            logger.info("API key revoked")
+        return revoked
+
+
+def _target_matches_grant(requested_target: str, granted_target: str) -> bool:
+    """Return True if requested_target is equal to or contained within granted_target."""
+    req = requested_target.strip().lower()
+    grant = granted_target.strip().lower()
+    if req == grant:
+        return True
+    try:
+        grant_net = ipaddress.ip_network(grant, strict=False)
+        try:
+            req_ip = ipaddress.ip_address(req)
+            return req_ip in grant_net
+        except ValueError:
+            req_net = ipaddress.ip_network(req, strict=False)
+            return req_net.version == grant_net.version and req_net.subnet_of(grant_net)
+    except ValueError:
         return False
+
+
+class AuthorizationGrantService:
+    """Server-side scoped, expiring authorization grants for command execution."""
+
+    @staticmethod
+    def create_grant(
+        req: AuthorizationGrantCreate, granted_by: str
+    ) -> AuthorizationGrant:
+        now = datetime.now(timezone.utc)
+        grant = AuthorizationGrant(
+            grant_id=f"auth_{secrets.token_hex(12)}",
+            username=req.username,
+            target=req.target.strip(),
+            scope=req.scope.strip(),
+            allowed_tools=[t.strip().lower() for t in req.allowed_tools if t.strip()],
+            granted_by=granted_by,
+            created_at=now,
+            expires_at=now + timedelta(minutes=req.expires_in_minutes),
+            revoked=False,
+        )
+        identity_store.insert_grant(grant)
+        logger.info(
+            "Authorization grant %s created by %s for user=%s target=%s expires=%s",
+            grant.grant_id,
+            granted_by,
+            grant.username,
+            grant.target,
+            grant.expires_at.isoformat(),
+        )
+        return grant
+
+    @staticmethod
+    def verify_grant(
+        username: str, target: str, tool: str
+    ) -> Optional[AuthorizationGrant]:
+        now = datetime.now(timezone.utc)
+        tool_norm = tool.strip().lower()
+        for grant in identity_store.list_grants(username=username):
+            if grant.revoked or grant.expires_at <= now:
+                continue
+            if not _target_matches_grant(target, grant.target):
+                continue
+            if "*" in grant.allowed_tools or tool_norm in grant.allowed_tools:
+                return grant
+        return None
+
+    @staticmethod
+    def list_grants(username: Optional[str] = None) -> List[AuthorizationGrant]:
+        return identity_store.list_grants(username=username)
+
+    @staticmethod
+    def revoke_grant(grant_id: str) -> bool:
+        revoked = identity_store.revoke_grant(grant_id)
+        if revoked:
+            logger.info("Authorization grant revoked: %s", grant_id)
+        return revoked
 
 
 class GitHubOwnerAuthError(Exception):
@@ -434,11 +774,7 @@ class GitHubOwnerAuthError(Exception):
 
 
 class _PendingDeviceFlowStore:
-    """Server-side store for in-flight GitHub device flows.
-
-    Device codes never reach the browser: clients only receive an opaque flow id
-    and the human-readable user code that GitHub shows for approval.
-    """
+    """Server-side store for in-flight GitHub device flows."""
 
     def __init__(self, max_entries: int = 100):
         self._flows: Dict[str, Dict[str, Any]] = {}
@@ -484,13 +820,7 @@ device_flows = _PendingDeviceFlowStore()
 
 
 class GitHubOwnerAuth:
-    """Passwordless owner/admin authorization backed by GitHub App user authorization.
-
-    Uses the OAuth device flow so no client secret is involved and the device
-    code stays on the server. A session is only issued after GitHub confirms the
-    authorizing account is the configured owner and the GitHub App authorization
-    grants that account access to the configured repository.
-    """
+    """Passwordless owner/admin authorization backed by GitHub App user authorization."""
 
     @staticmethod
     def _post_form(url: str, data: Dict[str, str]) -> Dict[str, Any]:
@@ -626,7 +956,6 @@ class GitHubOwnerAuth:
                 502,
             )
 
-        # Single use: drop before further checks so the device code can never be replayed.
         device_flows.drop(flow_id)
 
         try:
@@ -692,33 +1021,35 @@ class GitHubOwnerAuth:
 
 # Dependency functions
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> UserInDB:
-    """Get current authenticated user from JWT token"""
+    """Get current authenticated user from JWT token and attach to request.state."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    
+
     token = credentials.credentials
     token_data = TokenManager.verify_token(token, token_type="access")
-    
+
     if token_data is None or token_data.username is None:
         raise credentials_exception
-    
+
     user = AuthService.get_user(username=token_data.username)
     if user is None:
         raise credentials_exception
-    
+
     if user.disabled:
         raise HTTPException(status_code=400, detail="Inactive user")
-    
+
+    request.state.user = user
     return user
 
 
 async def get_current_active_user(
-    current_user: UserInDB = Depends(get_current_user)
+    current_user: UserInDB = Depends(get_current_user),
 ) -> UserInDB:
     """Get current active user"""
     if current_user.disabled:
@@ -727,13 +1058,13 @@ async def get_current_active_user(
 
 
 async def get_current_admin_user(
-    current_user: UserInDB = Depends(get_current_user)
+    current_user: UserInDB = Depends(get_current_user),
 ) -> UserInDB:
     """Get current user with admin or owner role"""
     if current_user.role not in ADMIN_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions"
+            detail="Not enough permissions",
         )
     return current_user
 
@@ -742,58 +1073,65 @@ async def verify_api_key_header(x_api_key: Optional[str] = Header(None)) -> Opti
     """Verify API key from header"""
     if not x_api_key:
         return None
-    
+
     api_key = APIKeyService.verify_api_key(x_api_key)
     if not api_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired API key"
+            detail="Invalid or expired API key",
         )
-    
+
     return api_key.user
 
 
-def init_default_admin():
-    """Initialize default admin user with secure random password"""
-    if "admin" not in users_db:
-        # Generate secure random password
-        import secrets
-        import string
-        
-        # Generate a 16-character secure password
-        alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
-        default_password = ''.join(secrets.choice(alphabet) for _ in range(16))
-        
-        admin_user = UserInDB(
-            username="admin",
-            email="admin@kaligpt.dev",
-            full_name="Administrator",
-            hashed_password=PasswordHasher.hash_password(default_password),
-            role="admin",
-            disabled=False,
-            # Track that password needs to be changed
-            metadata={"password_change_required": True}
-        )
-        users_db["admin"] = admin_user
-        
-        # Log the password securely - only show once at startup
-        logger.critical("=" * 70)
-        logger.critical("DEFAULT ADMIN USER CREATED - SECURE THIS IMMEDIATELY")
-        logger.critical("=" * 70)
-        logger.critical(f"Username: admin")
-        logger.critical(f"Password: {default_password}")
-        logger.critical("=" * 70)
-        logger.critical("⚠️  ACTION REQUIRED: Change this password after first login!")
-        logger.critical("⚠️  This password will NOT be shown again!")
-        logger.critical("=" * 70)
-        
-        # Also print to console for visibility
-        print("\n" + "=" * 70)
-        print("DEFAULT ADMIN USER CREATED - SECURE THIS IMMEDIATELY")
-        print("=" * 70)
-        print(f"Username: admin")
-        print(f"Password: {default_password}")
-        print("=" * 70)
-        print("⚠️  ACTION REQUIRED: Change this password after first login!")
-        print("⚠️  This password will NOT be shown again!")
-        print("=" * 70 + "\n")
+def init_default_admin() -> bool:
+    """
+    Secure, fail-closed admin bootstrap.
+    Never logs or prints plaintext credentials.
+
+    Provisions the 'admin' account only when explicitly configured via:
+      - ADMIN_BOOTSTRAP_PASSWORD_HASH (bcrypt hash), or
+      - ADMIN_BOOTSTRAP_PASSWORD (>= 12 chars, mixed complexity).
+    Otherwise leaves password admin unprovisioned (owner GitHub App auth remains available).
+    """
+    if identity_store.get_user("admin") is not None:
+        return False
+
+    pw_hash = os.getenv("ADMIN_BOOTSTRAP_PASSWORD_HASH", "").strip()
+    if pw_hash:
+        if not pw_hash.startswith(("$2a$", "$2b$", "$2y$")) or len(pw_hash) < 50:
+            logger.error("Ignoring invalid ADMIN_BOOTSTRAP_PASSWORD_HASH format")
+            return False
+        hashed_password = pw_hash
+    else:
+        raw_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
+        if not raw_pw:
+            logger.info(
+                "No bootstrap admin credentials configured; use GitHub Owner Auth "
+                "or set ADMIN_BOOTSTRAP_PASSWORD_HASH to provision an admin user."
+            )
+            return False
+        if (
+            len(raw_pw) < 12
+            or not any(c.isupper() for c in raw_pw)
+            or not any(c.islower() for c in raw_pw)
+            or not any(c.isdigit() for c in raw_pw)
+        ):
+            logger.error(
+                "Ignoring ADMIN_BOOTSTRAP_PASSWORD: must be >= 12 chars with upper, lower, and digit"
+            )
+            return False
+        hashed_password = PasswordHasher.hash_password(raw_pw)
+
+    admin_user = UserInDB(
+        username="admin",
+        email=os.getenv("ADMIN_BOOTSTRAP_EMAIL", "admin@kaligpt.dev"),
+        full_name="Administrator",
+        hashed_password=hashed_password,
+        role="admin",
+        disabled=False,
+        metadata={"bootstrap_source": "env"},
+    )
+    identity_store.upsert_user(admin_user)
+    logger.info("Bootstrap admin user provisioned from environment configuration")
+    return True
