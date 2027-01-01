@@ -1,5 +1,5 @@
 # ── Core framework ────────────────────────────────────────────────────────────
-fastapi==0.168.5
+fastapi==0.169.1
 uvicorn[standard]==0.58.0
 pydantic==2.14.4
 pydantic[email]==2.14.4
@@ -15,10 +15,10 @@ python-multipart==0.0.37
 # ── Security dependencies ──────────────────────────────────────────────────────
 # Replaced python-jose with PyJWT (actively maintained, no known CRITICAL CVEs)
 PyJWT[crypto]==2.15.1
-cryptography==43.0.3       # explicit pin to prevent transitive downgrade attacks
+cryptography==51.0.1       # explicit pin to prevent transitive downgrade attacks
 
 # Replaced EOL passlib[bcrypt] with standalone bcrypt (used directly in auth.py)
-bcrypt==4.2.1              # pin to avoid downgrade to vulnerable <4.x
+bcrypt==5.1.0              # pin to avoid downgrade to vulnerable <4.x
 
 # Rate limiting
 slowapi==0.1.10
