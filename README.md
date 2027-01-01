@@ -12,9 +12,10 @@
 
 KaliGPT is an AI-powered penetration testing assistant designed specifically for Kali Linux environments. It provides natural language interaction with security tools, intelligent command suggestions, and comprehensive testing guidance, now with local LLM support.
 
-## 🗺️ Interactive Codebase Atlas
+## 🗺️ Architecture & Overview
 
-[Explore the live 3D codebase atlas](https://atlas.spideragent-ssmith.org/) to see the application components and their observed source-level connections.
+- **[Monorepo Overview & 3D Visuals](docs/OVERVIEW.md)** — Component map, trust boundaries, and generated 3D brand artifacts.
+- **[Interactive 3D Codebase Atlas](https://atlas.spideragent-ssmith.org/)** — Live source-level component connections.
 
 ## 🚀 Features
 
@@ -28,15 +29,14 @@ KaliGPT is an AI-powered penetration testing assistant designed specifically for
 - **Real-time Feedback**: Live output from executed commands
 - **Report Generation**: Assistance with penetration testing documentation
 
-## 🛠️ Integrated Security Tools
+## 🛠️ Integrated Security Tools (Allowlisted)
 
-- **Network Scanning**: nmap, masscan
+- **Network Scanning**: nmap
 - **Web Application Testing**: nikto, dirb, gobuster
-- **Password Attacks**: John the Ripper, Hydra
-- **Exploitation**: Metasploit Framework
+- **Password Auditing**: John the Ripper, Hydra
 - **Wireless Security**: Aircrack-ng
-- **Network Analysis**: Wireshark
-- **SQL Injection**: SQLMap
+- **Network Analysis**: tshark (Wireshark CLI)
+- **SQL Injection Detection**: SQLMap
 
 ## 📋 Prerequisites
 
@@ -120,7 +120,7 @@ python3 main.py
 
 1. **Navigate to frontend directory**
 ```bash
-cd kali-gpt/frontend
+cd kali-gpt/backend/frontend
 ```
 
 2. **Install dependencies**
@@ -148,17 +148,19 @@ Before using KaliGPT, configure your security context:
 Create a `.env` file in the backend directory:
 
 ```env
-# API Configuration
-API_HOST=0.0.0.0
+# API Configuration (loopback-only by default)
+API_HOST=127.0.0.1
 API_PORT=8000
 
 # Security Settings
+SECRET_KEY=replace-with-32-plus-char-random-secret
 MAX_COMMAND_TIMEOUT=300
-ENABLE_COMMAND_LOGGING=true
+ALLOW_OFFENSIVE_PROFILES=false
+ALLOW_ACTIVE_COUNTER_SCAN=false
 
 # LLM Integration
 LLM_PROVIDER=ollama # or "lm_studio"
-OLLAMA_HOST=http://ollama:11434 # For Docker. Use http://localhost:11434 for local Ollama
+OLLAMA_HOST=http://127.0.0.1:11434 # Use http://ollama:11434 in Docker
 LLM_MODEL=llama3:latest
 ```
 
