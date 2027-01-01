@@ -1,26 +1,27 @@
 # ── Core framework ────────────────────────────────────────────────────────────
-fastapi==0.115.0
-uvicorn[standard]==0.32.0
-pydantic==2.10.3
-pydantic[email]==2.10.3
+fastapi==0.169.1
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic[email]==2.14.4
+
+# ── HTTP client (used by llm.py for Ollama / LM Studio) ───────────────────────
+requests==2.34.2
 
 # ── File upload handling ───────────────────────────────────────────────────────
 # python-multipart 0.0.6 had 3 HIGH CVEs (ReDoS, DoS, Arbitrary Write)
 # Fixed in 0.0.20+
-python-multipart==0.0.20
+python-multipart==0.0.37
 
 # ── Security dependencies ──────────────────────────────────────────────────────
-# python-jose 3.3.0 had CRITICAL algorithm confusion CVE with ECDSA keys
-# Replaced with PyJWT (actively maintained, no known CRITICAL CVEs)
-PyJWT[crypto]==2.9.0
-cryptography==43.0.3       # explicit pin to prevent transitive downgrade attacks
+# Replaced python-jose with PyJWT (actively maintained, no known CRITICAL CVEs)
+PyJWT[crypto]==2.15.1
+cryptography==51.0.1       # explicit pin to prevent transitive downgrade attacks
 
-# passlib[bcrypt] 1.7.4 is EOL; bcrypt is still fine as standalone
-passlib[bcrypt]==1.7.4
-bcrypt==4.2.1               # pin to avoid downgrade to vulnerable <4.x
+# Replaced EOL passlib[bcrypt] with standalone bcrypt (used directly in auth.py)
+bcrypt==5.1.0              # pin to avoid downgrade to vulnerable <4.x
 
 # Rate limiting
-slowapi==0.1.9
+slowapi==0.1.10
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
-python-dotenv==1.0.1
+python-dotenv==1.2.5

@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+.turbo
 venv/
 __pycache__/
 *.pyc
@@ -15,6 +16,7 @@ __pycache__/
 # IDE
 .vscode/
 .idea/
+*.iml
 *.swp
 *.swo
 *~
@@ -22,8 +24,16 @@ __pycache__/
 # Build outputs
 dist/
 build/
+desktop-defender/renderer-dist/
 *.egg-info/
 .eggs/
+
+# Runtime data & generated test/activation outputs
+backend/data/
+hs_err_pid*.log
+offensive_mode_activation.json
+critical_path_results.json
+comprehensive_test_results.json
 
 # Logs
 *.log

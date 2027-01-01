@@ -1,5 +1,5 @@
 /**
- * Desktop Defender App
+ * Desktop Defender App — Modernized Tokyo Noir UI
  * Author: sashasmith-syber
  */
 import React, { useEffect, useMemo, useState } from "react";
@@ -16,13 +16,14 @@ const DEFAULT_POLICIES = {
 function App() {
   const [config, setConfig] = useState({
     agentBaseUrl: "http://127.0.0.1:8787",
-    agentToken: "" // No default token - must be configured securely
+    agentToken: ""
   });
   const [securityWarning, setSecurityWarning] = useState("");
   const [health, setHealth] = useState({ status: "unknown" });
   const [incidents, setIncidents] = useState([]);
+  const [severityFilter, setSeverityFilter] = useState("all");
   const [policies, setPolicies] = useState(DEFAULT_POLICIES);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState("Ready. Configure agent token and check health.");
 
   const client = useMemo(() => {
     return axios.create({
@@ -42,9 +43,10 @@ function App() {
           agentBaseUrl: saved.agentBaseUrl || "http://127.0.0.1:8787",
           agentToken: saved.agentToken || ""
         });
-        // Check if token is configured
         if (!saved.agentToken) {
-          setSecurityWarning("⚠️ Security Warning: Agent token not configured. Please set a secure token to connect to the agent.");
+          setSecurityWarning(
+            "Agent token not configured. Set a secure token to connect to the local security agent."
+          );
         } else {
           setSecurityWarning("");
         }
@@ -56,7 +58,7 @@ function App() {
     try {
       const { data } = await client.get("/health");
       setHealth(data);
-      setMessage("Agent reachable.");
+      setMessage("Agent reachable and healthy.");
     } catch (err) {
       setHealth({ status: "offline" });
       setMessage(`Health check failed: ${err.message}`);
@@ -67,7 +69,7 @@ function App() {
     try {
       const { data } = await client.get("/incidents");
       setIncidents(data.incidents || []);
-      setMessage("Incidents refreshed.");
+      setMessage(`Loaded ${(data.incidents || []).length} incident(s).`);
     } catch (err) {
       setMessage(`Failed to load incidents: ${err.message}`);
     }
@@ -92,7 +94,7 @@ function App() {
   async function savePolicies() {
     try {
       await client.post("/policy", policies);
-      setMessage("Policy updated.");
+      setMessage(`Policy updated (mode: ${policies.mode}).`);
     } catch (err) {
       setMessage(`Policy update failed: ${err.message}`);
     }
@@ -108,88 +110,170 @@ function App() {
     }
   }
 
+  const filteredIncidents =
+    severityFilter === "all"
+      ? incidents
+      : incidents.filter((i) => (i.severity || "").toLowerCase() === severityFilter);
+
   return (
     <div className="layout">
-      <h1>Desktop Defender</h1>
-      <p className="author">Author: sashasmith-syber</p>
-      
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">DD</div>
+          <div>
+            <h1>Desktop Defender</h1>
+            <p className="author">Local Defensive Agent Console · sashasmith-syber</p>
+          </div>
+        </div>
+
+        <div className="metrics">
+          <div className="pill">
+            <span className={`dot ${health.status === "healthy" ? "healthy" : health.status === "offline" ? "offline" : ""}`} />
+            <span>Agent:</span>
+            <strong>{health.status}</strong>
+          </div>
+          <div className="pill">
+            <span>Mode:</span>
+            <strong>{health.policy_mode || policies.mode}</strong>
+          </div>
+          <div className="pill">
+            <span>Incidents:</span>
+            <strong>{incidents.length}</strong>
+          </div>
+        </div>
+      </header>
+
       {securityWarning && (
-        <section className="card" style={{backgroundColor: '#fff3cd', border: '1px solid #ffc107', color: '#856404'}}>
-          <p style={{margin: 0, fontWeight: 'bold'}}>{securityWarning}</p>
-          <p style={{margin: '8px 0 0 0', fontSize: '0.9em'}}>
-            The agent token can be found in the agent startup logs or ~/.desktop-defender-agent-token
+        <section className="warning-banner">
+          <p><strong>Security Warning:</strong> {securityWarning}</p>
+          <p>
+            Locate the generated token in the agent startup logs or <code>~/.desktop-defender-agent-token</code>.
           </p>
         </section>
       )}
 
-      <section className="card">
-        <h2>Agent Connection</h2>
-        <label>Agent Base URL</label>
-        <input
-          value={config.agentBaseUrl}
-          onChange={(e) => setConfig({ ...config, agentBaseUrl: e.target.value })}
-        />
-        <label>Agent Token</label>
-        <input
-          type="password"
-          autoComplete="off"
-          value={config.agentToken}
-          onChange={(e) => setConfig({ ...config, agentToken: e.target.value })}
-        />
-        <div className="row">
-          <button onClick={saveConfig}>Save Config</button>
-          <button onClick={refreshHealth}>Check Health</button>
-        </div>
-        <pre>{JSON.stringify(health, null, 2)}</pre>
-      </section>
-
-      <section className="card">
-        <h2>Defensive Policy</h2>
-        <label>Mode</label>
-        <select
-          value={policies.mode}
-          onChange={(e) => setPolicies({ ...policies, mode: e.target.value })}
-        >
-          <option value="monitor">monitor</option>
-          <option value="alert">alert</option>
-          <option value="contain">contain</option>
-        </select>
-
-        {[
-          ["monitorProcesses", "Monitor Processes"],
-          ["monitorFiles", "Monitor File Integrity"],
-          ["monitorLogins", "Monitor Login Signals"],
-          ["autoContainHighRisk", "Auto-contain High Risk Alerts"]
-        ].map(([key, label]) => (
-          <label className="checkbox" key={key}>
+      <div className="grid-2">
+        <section className="card">
+          <h2>Agent Connection</h2>
+          <div className="field">
+            <label>Agent Base URL</label>
             <input
-              type="checkbox"
-              checked={policies[key]}
-              onChange={(e) => setPolicies({ ...policies, [key]: e.target.checked })}
+              type="text"
+              value={config.agentBaseUrl}
+              onChange={(e) => setConfig({ ...config, agentBaseUrl: e.target.value })}
             />
-            {label}
-          </label>
-        ))}
+          </div>
+          <div className="field">
+            <label>Agent Token</label>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="dd_..."
+              value={config.agentToken}
+              onChange={(e) => setConfig({ ...config, agentToken: e.target.value })}
+            />
+          </div>
+          <div className="row">
+            <button className="primary" onClick={saveConfig}>Save Config</button>
+            <button className="secondary" onClick={refreshHealth}>Check Health</button>
+          </div>
 
-        <div className="row">
-          <button onClick={savePolicies}>Save Policy</button>
-          <button onClick={runQuickScan}>Run Quick Scan</button>
-        </div>
-      </section>
+          <div className="health-grid">
+            <div className="stat-box">
+              <span>Status</span>
+              <strong>{health.status || "unknown"}</strong>
+            </div>
+            <div className="stat-box">
+              <span>Version</span>
+              <strong>{health.version || "—"}</strong>
+            </div>
+            <div className="stat-box">
+              <span>Agent Incidents</span>
+              <strong>{health.incident_count ?? "—"}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Defensive Policy</h2>
+          <div className="field">
+            <label>Response Mode</label>
+            <select
+              value={policies.mode}
+              onChange={(e) => setPolicies({ ...policies, mode: e.target.value })}
+            >
+              <option value="monitor">monitor (observe only)</option>
+              <option value="alert">alert (record incidents)</option>
+              <option value="contain">contain (allow process suspension)</option>
+            </select>
+          </div>
+
+          <div className="toggle-list">
+            {[
+              ["monitorProcesses", "Monitor Processes"],
+              ["monitorFiles", "Monitor File Integrity"],
+              ["monitorLogins", "Monitor Login Signals"],
+              ["autoContainHighRisk", "Auto-contain High Risk Alerts"]
+            ].map(([key, label]) => (
+              <label className="toggle-row" key={key}>
+                <span>{label}</span>
+                <input
+                  type="checkbox"
+                  checked={policies[key]}
+                  onChange={(e) => setPolicies({ ...policies, [key]: e.target.checked })}
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="row">
+            <button className="primary" onClick={savePolicies}>Save Policy</button>
+            <button className="secondary" onClick={runQuickScan}>Run Quick Scan</button>
+          </div>
+        </section>
+      </div>
 
       <section className="card">
-        <h2>Incidents</h2>
-        <button onClick={refreshIncidents}>Refresh Incidents</button>
-        <ul>
-          {incidents.map((i) => (
-            <li key={i.id}>
-              <strong>{i.severity}</strong> - {i.type} - {i.summary}
-            </li>
-          ))}
-        </ul>
+        <div className="incidents-header">
+          <h2 style={{ margin: 0 }}>Incidents</h2>
+          <div className="filter-group">
+            {["all", "high", "medium", "low"].map((sev) => (
+              <button
+                key={sev}
+                className={`filter-btn ${severityFilter === sev ? "active" : ""}`}
+                onClick={() => setSeverityFilter(sev)}
+              >
+                {sev.toUpperCase()}
+              </button>
+            ))}
+            <button className="secondary" onClick={refreshIncidents}>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {filteredIncidents.length === 0 ? (
+          <div className="empty">No incidents match the current filter.</div>
+        ) : (
+          <ul className="incident-list">
+            {filteredIncidents.map((i) => (
+              <li className="incident-item" key={i.id}>
+                <div>
+                  <span className={`badge ${(i.severity || "low").toLowerCase()}`}>
+                    {i.severity}
+                  </span>
+                  <strong>{i.type}</strong> — {i.summary}
+                </div>
+                <span className="incident-meta">
+                  {i.timestamp ? new Date(i.timestamp).toLocaleTimeString() : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
-      <section className="card status">{message}</section>
+      <div className="status-bar">{message}</div>
     </div>
   );
 }

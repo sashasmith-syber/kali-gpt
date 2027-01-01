@@ -1,36 +1,21 @@
 # =============================================================================
 # .github/workflows/security-hardening.yml
-# Hardened CI security pipeline — GitHub/GitLab 2026 best practices
-#
-# What this does:
-#   1. dependency-review  — blocks PRs that introduce known-vulnerable deps (GHSA)
-#   2. pip-audit          — audits Python requirements.txt against OSV/PyPA advisories
-#   3. npm-audit          — audits all Node manifests with --audit-level=high
-#   4. secret-scan        — gitleaks catches secrets in every push/PR
-#   5. sbom               — generates CycloneDX SBOM and attaches to release
-#
-# Hardening controls applied:
-#   • permissions: set to minimum required per job (principle of least privilege)
-#   • actions pinned to full SHA (supply-chain / SLSA L3 requirement)
-#   • GITHUB_TOKEN read-only by default (workflow-level default)
-#   • Concurrency group cancels stale in-progress runs on the same branch
-#   • timeout-minutes on every job to prevent runaway billing
-#   • CodeQL Default Setup handles Python + JavaScript/TypeScript scanning
+# Hardened CI security pipeline — enforceable blocking gates
 # =============================================================================
 
 name: Security Hardening Pipeline
 
 on:
   push:
-    branches: ["blackboxai/security-audit-fixes", "main"]
+    branches: ["main", "vercel-ci-setup"]
   pull_request:
     branches: ["main"]
+  release:
+    types: [published]
   schedule:
-    # Run full scan nightly at 02:00 UTC
     - cron: "0 2 * * *"
   workflow_dispatch:
 
-# Default: read-only token; individual jobs elevate only what they need
 permissions:
   contents: read
 
@@ -49,7 +34,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write        # needed to post review comment
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,11 +43,66 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          deny-licenses: GPL-3.0, AGPL-3.0   # adjust to your policy
+          deny-licenses: GPL-3.0, AGPL-3.0
           comment-summary-in-pr: always
 
   # ---------------------------------------------------------------------------
-  # 2. pip-audit — Python dependency vulnerability scan (OSV / PyPA)
+  # 2. Backend & Agent Security Tests (blocking)
+  # ---------------------------------------------------------------------------
+  security-tests:
+    name: Security & Unit Tests (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies and pytest
+        run: |
+          pip install --no-cache-dir -r backend/requirements.txt
+          pip install --no-cache-dir -r desktop-defender/agent/requirements.txt
+          pip install --no-cache-dir pytest==8.3.5 httpx==0.28.1
+
+      - name: Run security and regression test suites
+        run: pytest -v backend/tests desktop-defender/agent/tests
+
+  # ---------------------------------------------------------------------------
+  # 3. Frontend Lint & Build Verification (blocking)
+  # ---------------------------------------------------------------------------
+  frontend-verify:
+    name: Frontend Lint & Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: backend/frontend/package-lock.json
+
+      - name: Install, lint, and build frontend
+        working-directory: backend/frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run lint
+          npm run build
+
+  # ---------------------------------------------------------------------------
+  # 4. pip-audit — Python dependency vulnerability scan (blocking)
   # ---------------------------------------------------------------------------
   pip-audit:
     name: pip-audit (Python)
@@ -84,22 +124,27 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit==2.7.3
 
-      - name: Run pip-audit on backend
+      - name: Run pip-audit on backend and desktop-defender agent
         run: |
           pip-audit -r backend/requirements.txt \
             --format cyclonedx-json \
-            --output pip-audit-results.json || true
+            --output pip-audit-results.json
+          pip-audit -r desktop-defender/agent/requirements.txt \
+            --format cyclonedx-json \
+            --output pip-audit-agent-results.json
 
       - name: Upload pip-audit results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pip-audit-results
-          path: pip-audit-results.json
+          path: |
+            pip-audit-results.json
+            pip-audit-agent-results.json
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  # 3. npm audit — all Node manifests
+  # 5. npm audit — all Node manifests (blocking on high+)
   # ---------------------------------------------------------------------------
   npm-audit:
     name: npm audit (${{ matrix.workspace }})
@@ -121,33 +166,23 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
-          cache: ${{ hashFiles(format('{0}/package-lock.json', matrix.workspace)) != '' && 'npm' || '' }}
           node-version: "24"
           cache: npm
           cache-dependency-path: "${{ matrix.workspace }}/package-lock.json"
 
       - name: npm ci
-        if: hashFiles(format('{0}/package-lock.json', matrix.workspace)) != ''
         working-directory: "${{ matrix.workspace }}"
         run: |
-          echo "Installing dependencies in $PWD"
           test -f package.json
           test -f package-lock.json
-          npm ci --ignore-scripts   # --ignore-scripts prevents malicious install hooks
+          npm ci --ignore-scripts
 
-      - name: npm install
-        if: hashFiles(format('{0}/package-lock.json', matrix.workspace)) == ''
+      - name: npm audit (high+)
         working-directory: "${{ matrix.workspace }}"
-        run: npm install --ignore-scripts
-
-      - name: npm audit
-        working-directory: "${{ matrix.workspace }}"
-        # Exit 0 so pipeline doesn't hard-fail on moderate; high+ handled by dependency-review
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high
 
   # ---------------------------------------------------------------------------
-  # 4. Secret scanning — gitleaks
+  # 6. Secret scanning — gitleaks (blocking)
   # ---------------------------------------------------------------------------
   gitleaks:
     name: Secret Scan (gitleaks)
@@ -176,15 +211,15 @@ jobs:
           ./gitleaks git --redact --verbose .
 
   # ---------------------------------------------------------------------------
-  # 5. SBOM generation (CycloneDX) — attached on release
+  # 7. Complete CycloneDX SBOM generation (Python + all Node components)
   # ---------------------------------------------------------------------------
   sbom:
-    name: Generate SBOM
+    name: Generate SBOMs
     runs-on: ubuntu-24.04
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 15
     permissions:
-      contents: write             # to upload release asset
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,18 +229,31 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install CycloneDX tools
-        run: pip install cyclonedx-bom==4.5.0
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
 
-      - name: Generate Python SBOM
+      - name: Generate Python SBOMs
         run: |
+          pip install --no-cache-dir cyclonedx-bom==4.5.0
           cyclonedx-py requirements backend/requirements.txt \
             --output-format json \
-            --output-file sbom-python.cdx.json
+            --output-file sbom-backend-python.cdx.json
+          cyclonedx-py requirements desktop-defender/agent/requirements.txt \
+            --output-format json \
+            --output-file sbom-desktop-agent-python.cdx.json
 
-      - name: Upload SBOM artifact
+      - name: Generate Node SBOMs
+        run: |
+          npm install --no-save @cyclonedx/cyclonedx-npm@2.0.0
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-frontend.cdx.json backend/frontend/package.json
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-desktop-defender.cdx.json desktop-defender/package.json
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-net-reaper-ui.cdx.json "Net-Reaper-Claude Integration Architecture/app/package.json"
+
+      - name: Upload SBOM artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom
+          name: sbom-bundle
           path: "*.cdx.json"
           retention-days: 90

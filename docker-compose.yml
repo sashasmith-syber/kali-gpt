@@ -5,15 +5,25 @@ services:
       dockerfile: Dockerfile
     container_name: kaligpt-backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - ./backend:/app
-      - /var/run/docker.sock:/var/run/docker.sock
+      - kaligpt-data:/app/data
     environment:
       - PYTHONUNBUFFERED=1
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - KALIGPT_DATA_DIR=/app/data
+      - LOG_FILE=/app/data/kaligpt.log
       - LLM_PROVIDER=ollama
       - OLLAMA_HOST=http://ollama:11434
       - LLM_MODEL=llama3:latest
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     networks:
       - kaligpt-network
     depends_on:
@@ -26,12 +36,17 @@ services:
       dockerfile: Dockerfile
     container_name: kaligpt-frontend
     ports:
-      - "5173:5173"
-    volumes:
-      - ./backend/frontend:/app
-      - /app/node_modules
+      - "127.0.0.1:5173:5173"
     environment:
-      - VITE_API_BASE_URL=http://localhost:8000
+      - VITE_API_BASE_URL=http://127.0.0.1:8000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.vite
     depends_on:
       - backend
     networks:
@@ -39,12 +54,16 @@ services:
     restart: unless-stopped
 
   ollama:
-    image: ollama/ollama
+    image: ollama/ollama:0.6.8
     container_name: kaligpt-ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - llm-data:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - kaligpt-network
     restart: unless-stopped
@@ -54,4 +73,5 @@ networks:
     driver: bridge
 
 volumes:
+  kaligpt-data:
   llm-data:
