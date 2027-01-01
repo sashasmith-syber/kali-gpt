@@ -17,6 +17,7 @@ import type {
 export interface BackendConfig {
   netreaper: {
     baseUrl: string;
+    authToken?: string;
   };
   k2: {
     zmqEndpoint: string;
@@ -43,10 +44,21 @@ class BackendClient {
     this.config = config;
   }
 
+  private netReaperHeaders(includeJson = false): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    if (this.config.netreaper.authToken) {
+      headers['Authorization'] = `Bearer ${this.config.netreaper.authToken}`;
+    }
+    return headers;
+  }
+
   // Net-Reaper API Client
   async getNetReaperHealth(): Promise<ApiResponse<NetReaperHealth>> {
     try {
-      const response = await fetch(`${this.config.netreaper.baseUrl}/health`);
+      const response = await fetch(`${this.config.netreaper.baseUrl}/health`, {
+        headers: this.netReaperHeaders(),
+      });
       const data = await response.json();
       return {
         success: response.ok,
@@ -66,7 +78,7 @@ class BackendClient {
     try {
       const response = await fetch(`${this.config.netreaper.baseUrl}/api/block`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.netReaperHeaders(true),
         body: JSON.stringify({ ip, reason }),
       });
       const data = await response.json();
@@ -88,7 +100,7 @@ class BackendClient {
     try {
       const response = await fetch(`${this.config.netreaper.baseUrl}/api/unblock`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.netReaperHeaders(true),
         body: JSON.stringify({ ip }),
       });
       const data = await response.json();
@@ -110,7 +122,7 @@ class BackendClient {
     try {
       const response = await fetch(`${this.config.netreaper.baseUrl}/api/profile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.netReaperHeaders(true),
         body: JSON.stringify({ profile }),
       });
       const data = await response.json();
@@ -130,7 +142,9 @@ class BackendClient {
 
   async getCurrentProfile(): Promise<ApiResponse<{ profile: ResponseProfile }>> {
     try {
-      const response = await fetch(`${this.config.netreaper.baseUrl}/api/profile`);
+      const response = await fetch(`${this.config.netreaper.baseUrl}/profile`, {
+        headers: this.netReaperHeaders(),
+      });
       const data = await response.json();
       return {
         success: response.ok,
@@ -150,7 +164,7 @@ class BackendClient {
     try {
       const response = await fetch(`${this.config.netreaper.baseUrl}/api/scan`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.netReaperHeaders(true),
         body: JSON.stringify({ ip }),
       });
       const data = await response.json();

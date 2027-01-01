@@ -11,12 +11,7 @@
 
 **Please do NOT open a public GitHub issue for security vulnerabilities.**
 
-### Private Disclosure (preferred)
-
-This repository has **Private Vulnerability Reporting** enabled.  
-Use the **"Report a vulnerability"** button on the [Security tab](../../security/advisories/new) or email:
-
-> security@[your-domain].com  *(replace with your actual contact)*
+Use GitHub **Private Vulnerability Reporting** via the **"Report a vulnerability"** button on the [Security tab](../../security/advisories/new).
 
 Please include:
 - Description of the vulnerability and affected component
@@ -24,54 +19,38 @@ Please include:
 - Impact assessment (CVSS score if available)
 - Any suggested remediation
 
-We will acknowledge receipt within **48 hours** and aim to provide a fix timeline within **7 days** for Critical/High issues.
+We acknowledge receipt within **48 hours** and target fixes within **7 days** for Critical/High issues.
 
-### Scope
-
-In-scope:
-- `backend/` — FastAPI server, authentication, JWT handling
-- `desktop-defender/` — Electron app, IPC channels, renderer isolation
-- `Net-Reaper-Claude Integration Architecture/` — network agent
-- Docker/container configuration
-- CI/CD pipeline and supply-chain
-
-Out-of-scope:
-- Third-party dependencies (report directly to upstream; we track via Dependabot)
-- Social engineering attacks against contributors
-- Physical security
-
-## Security Controls
+## Security Controls (Verified)
 
 | Control | Status |
 |---------|--------|
-| Dependabot (daily, all ecosystems) | ✅ Enabled |
-| CodeQL SAST (Python + JS/TS) | ✅ Enabled |
-| pip-audit (OSV/PyPA) | ✅ CI pipeline |
-| npm audit (high+) | ✅ CI pipeline |
-| Secret scanning (gitleaks) | ✅ CI pipeline |
-| SBOM (CycloneDX) | ✅ Generated on release |
-| Branch protection (main) | ⚠️ Configure in repo Settings |
-| CODEOWNERS | ⚠️ Add .github/CODEOWNERS |
-| Signed commits | ⚠️ Recommended |
+| Dependabot (daily/weekly, all ecosystems) | ✅ Enabled |
+| CodeQL SAST (Python + JS/TS) | ✅ Enabled (Default Setup) |
+| Blocking `pip-audit` (backend + agent) | ✅ CI pipeline |
+| Blocking `npm audit --audit-level=high` | ✅ CI pipeline |
+| Blocking Security & Unit Tests (`pytest`) | ✅ CI pipeline |
+| Secret scanning (`gitleaks`) | ✅ CI pipeline |
+| Multi-component CycloneDX SBOMs | ✅ Generated on release / dispatch |
+| Server-side expiring authorization grants | ✅ Enforced on `/api/execute` |
+| Authenticated & admin-gated `/net-reaper/*` | ✅ Enforced |
+| Fail-closed Net Reaper defensive default | ✅ Enforced |
+| Non-root containers, no Docker socket mount | ✅ Enforced in `docker-compose.yml` |
+| Persistent SQLite identity + hashed API keys | ✅ Enforced in `backend/auth.py` |
+| Zero plaintext credential logging | ✅ Enforced in backend & local agent |
+| CODEOWNERS | ✅ `.github/CODEOWNERS` present |
 
 ## Dependency Update Policy
 
 - **Critical/High CVEs**: patched within 7 days of Dependabot alert
 - **Moderate CVEs**: patched within 30 days
 - **Low CVEs**: addressed in next scheduled sprint
-- **python-jose**: replace with `PyJWT` or `authlib` (tracked in TODO.md)
+- Authentication uses `PyJWT[crypto]` and `bcrypt` directly (`python-jose` and `passlib` have been removed).
 
 ## Disclosure Policy
 
 We follow **coordinated disclosure**:
-1. Researcher reports privately
+1. Researcher reports privately via GitHub Security Advisories
 2. We confirm and investigate (≤ 48 h)
 3. We develop and test a fix
 4. We release the fix and publish a GitHub Security Advisory (GHSA)
-5. Credit given to the researcher (unless they prefer anonymity)
-
-## Hall of Fame
-
-| Researcher | Vulnerability | CVE / GHSA |
-|------------|---------------|------------|
-| *(none yet)* | — | — |
