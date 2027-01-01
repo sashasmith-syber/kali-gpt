@@ -1,9 +1,14 @@
 # KaliGPT - AI-Powered Penetration Testing Assistant
 
 ![KaliGPT](https://img.shields.io/badge/KaliGPT-v2.0.0-brightgreen)
+![Secured & Designed with Antigravity](https://img.shields.io/badge/Antigravity-Secured_%26_3D_Hardened-111827?style=flat&logo=google&logoColor=e2e8f0)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Python](https://img.shields.io/badge/python-3.11+-blue)
-![React](https://img.shields.io/badge/react-18.2+-blue)
+![React](https://img.shields.io/badge/react-19.2+-blue)
+
+<p align="center">
+  <img src="backend/frontend/public/assets/kaligpt-3d-hero.jpg" alt="KaliGPT Real 3D Liquid-Chrome Visual" width="840" />
+</p>
 
 KaliGPT is an AI-powered penetration testing assistant designed specifically for Kali Linux environments. It provides natural language interaction with security tools, intelligent command suggestions, and comprehensive testing guidance, now with local LLM support.
 

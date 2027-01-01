@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  Shield,
   Send,
   Trash2,
   LogIn,
@@ -23,6 +22,7 @@ import {
 import { ApiStatusPill } from './components/ApiStatusPill';
 import { AuthModal } from './components/AuthModal';
 import { CommandCard } from './components/CommandCard';
+import { KaliLogo3DParallax } from './components/KaliLogo3DParallax';
 import { SecurityContextBar } from './components/SecurityContextBar';
 import type { ApiStatus, AuthSession, Message, SecurityContext } from './types';
 
@@ -223,23 +223,7 @@ const KaliGptClaude: React.FC = () => {
       <header className="border-b border-border bg-card/85 backdrop-blur-md px-4 sm:px-6 py-3.5">
         <div className="mx-auto max-w-5xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-acid/40 bg-acid/10 text-acid shadow-glow-acid">
-                <Shield className="h-5 w-5" />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold tracking-tight leading-none">
-                  <span className="text-acid">Kali</span>
-                  <span className="text-foreground">GPT</span>
-                  <span className="ml-2 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono font-medium text-muted">
-                    v2.0
-                  </span>
-                </h1>
-                <p className="text-xs text-muted mt-0.5">
-                  Tokyo Noir Security Operations &amp; Assistant Console
-                </p>
-              </div>
-            </div>
+            <KaliLogo3DParallax variant="compact" />
 
             <div className="flex items-center gap-2">
               <ApiStatusPill
@@ -302,9 +286,10 @@ const KaliGptClaude: React.FC = () => {
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-4">
           {messages.length === 0 && (
-            <div className="py-10 text-center space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-acid/30 bg-acid/10 px-3.5 py-1 text-xs font-medium text-acid">
-                <Sparkles className="h-3.5 w-3.5" />
+            <div className="py-6 sm:py-8 text-center space-y-6">
+              <KaliLogo3DParallax variant="hero" />
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-3.5 py-1 text-xs font-medium text-slate-200">
+                <Sparkles className="h-3.5 w-3.5 text-slate-300" />
                 <span>Authorized Penetration Testing &amp; Defense</span>
               </div>
               <div>
