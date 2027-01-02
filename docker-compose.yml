@@ -7,30 +7,23 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./backend:/app
-      - ./logs:/var/log/kaligpt
-      - ./data:/app/data
-      - /var/run/docker.sock:/var/run/docker.sock
+      - kaligpt-data:/app/data
     environment:
       - PYTHONUNBUFFERED=1
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - KALIGPT_DATA_DIR=/app/data
+      - LOG_FILE=/app/data/kaligpt.log
       - LLM_PROVIDER=ollama
-      # Ollama runs on the host (Windows/WSL2); host.docker.internal reaches it
-      - OLLAMA_HOST=http://host.docker.internal:11434
-      - LLM_MODEL=qwen3.5:4b
-      - OLLAMA_CONTEXT_LENGTH=65536
-      - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-      - LOG_FILE=/var/log/kaligpt/app.log
-      - MAX_COMMAND_TIMEOUT=300
-    extra_hosts:
-      # Required on Linux Docker engines; no-op on Docker Desktop
-      - "host.docker.internal:host-gateway"
-    # Drop everything, then re-grant only what raw-socket scans need
-    # (nmap -sS/-O require NET_RAW; interface ops need NET_ADMIN)
+      - OLLAMA_HOST=http://ollama:11434
+      - LLM_MODEL=llama3:latest
+    security_opt:
+      - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - NET_RAW
-      - NET_ADMIN
+    read_only: true
+    tmpfs:
+      - /tmp
     networks:
       - kaligpt-network
     restart: unless-stopped
@@ -42,11 +35,16 @@ services:
     container_name: kaligpt-frontend
     ports:
       - "127.0.0.1:5173:5173"
-    volumes:
-      - ./backend/frontend:/app
-      - /app/node_modules
     environment:
-      - VITE_API_BASE_URL=http://localhost:8000
+      - VITE_API_BASE_URL=http://127.0.0.1:8000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.vite
     depends_on:
       - backend
     networks:
@@ -57,13 +55,17 @@ services:
   #   docker-compose --profile ollama up -d ollama
   # and set OLLAMA_HOST=http://ollama:11434 on the backend instead.
   ollama:
-    image: ollama/ollama
+    image: ollama/ollama:0.6.8
     container_name: kaligpt-ollama
     profiles: ["ollama"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - llm-data:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - kaligpt-network
     restart: unless-stopped
@@ -73,4 +75,5 @@ networks:
     driver: bridge
 
 volumes:
+  kaligpt-data:
   llm-data:

@@ -1,0 +1,22 @@
+{
+  "name": "kali-gpt",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Root delegation scripts for the KaliGPT UI in backend/frontend",
+  "scripts": {
+    "postinstall": "npm --prefix backend/frontend install --no-audit --no-fund",
+    "dev": "npm --prefix backend/frontend run dev",
+    "build": "npm --prefix backend/frontend run build",
+    "preview": "npm --prefix backend/frontend run preview",
+    "lint": "npm --prefix backend/frontend run lint"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.18"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": "11.19.0"
+    }
+  }
+}

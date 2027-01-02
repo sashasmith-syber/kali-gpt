@@ -11,17 +11,17 @@
     "start": "electron ."
   },
   "dependencies": {
-    "axios": "^1.7.9",
+    "axios": "^1.23.0",
     "electron-store": "^11.0.2",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^6.0.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.0.6",
     "cross-env": "^10.1.0",
     "electron": "^45.2.2",
-    "vite": "^8.0.8",
+    "vite": "^8.4.6",
     "wait-on": "^9.5.1"
   }
 }

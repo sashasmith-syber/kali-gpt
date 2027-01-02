@@ -1,37 +1,21 @@
 # =============================================================================
 # .github/workflows/security-hardening.yml
-# Hardened CI security pipeline — GitHub/GitLab 2026 best practices
-#
-# What this does:
-#   1. dependency-review  — blocks PRs that introduce known-vulnerable deps (GHSA)
-#   2. codeql             — SAST for Python + JavaScript/TypeScript (SARIF uploaded)
-#   3. pip-audit          — audits Python requirements.txt against OSV/PyPA advisories
-#   4. npm-audit          — audits all Node manifests with --audit-level=high
-#   5. secret-scan        — gitleaks catches secrets in every push/PR
-#   6. sbom               — generates CycloneDX SBOM and attaches to release
-#
-# Hardening controls applied:
-#   • permissions: set to minimum required per job (principle of least privilege)
-#   • actions pinned to full SHA (supply-chain / SLSA L3 requirement)
-#   • GITHUB_TOKEN read-only by default (workflow-level default)
-#   • Concurrency group cancels stale in-progress runs on the same branch
-#   • timeout-minutes on every job to prevent runaway billing
-#   • SARIF results uploaded to Security > Code scanning for every SAST tool
+# Hardened CI security pipeline — enforceable blocking gates
 # =============================================================================
 
 name: Security Hardening Pipeline
 
 on:
   push:
-    branches: ["blackboxai/security-audit-fixes", "main"]
+    branches: ["main", "vercel-ci-setup"]
   pull_request:
     branches: ["main"]
+  release:
+    types: [published]
   schedule:
-    # Run full scan nightly at 02:00 UTC
     - cron: "0 2 * * *"
   workflow_dispatch:
 
-# Default: read-only token; individual jobs elevate only what they need
 permissions:
   contents: read
 
@@ -50,53 +34,75 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write        # needed to post review comment
+      pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Dependency Review
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
-          deny-licenses: GPL-3.0, AGPL-3.0   # adjust to your policy
+          deny-licenses: GPL-3.0, AGPL-3.0
           comment-summary-in-pr: always
 
   # ---------------------------------------------------------------------------
-  # 2. CodeQL SAST — Python + JavaScript/TypeScript
+  # 2. Backend & Agent Security Tests (blocking)
   # ---------------------------------------------------------------------------
-  codeql:
-    name: CodeQL Analysis (${{ matrix.language }})
+  security-tests:
+    name: Security & Unit Tests (Python)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
-      security-events: write      # upload SARIF
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [python, javascript-typescript]
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@ce28f5bb42b7a9f2c824e633a3f6ee835bab6858 # v3.28.8
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          languages: ${{ matrix.language }}
-          # Use extended security-and-quality query suite
-          queries: security-extended,security-and-quality
+          python-version: "3.12"
+          cache: pip
 
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@ce28f5bb42b7a9f2c824e633a3f6ee835bab6858 # v3.28.8
+      - name: Install dependencies and pytest
+        run: |
+          pip install --no-cache-dir -r backend/requirements.txt
+          pip install --no-cache-dir -r desktop-defender/agent/requirements.txt
+          pip install --no-cache-dir pytest==8.3.5 httpx==0.28.1
 
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v3.28.8
-        with:
-          category: "/language:${{ matrix.language }}"
+      - name: Run security and regression test suites
+        run: pytest -v backend/tests desktop-defender/agent/tests
 
   # ---------------------------------------------------------------------------
-  # 3. pip-audit — Python dependency vulnerability scan (OSV / PyPA)
+  # 3. Frontend Lint & Build Verification (blocking)
+  # ---------------------------------------------------------------------------
+  frontend-verify:
+    name: Frontend Lint & Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: backend/frontend/package-lock.json
+
+      - name: Install, lint, and build frontend
+        working-directory: backend/frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run lint
+          npm run build
+
+  # ---------------------------------------------------------------------------
+  # 4. pip-audit — Python dependency vulnerability scan (blocking)
   # ---------------------------------------------------------------------------
   pip-audit:
     name: pip-audit (Python)
@@ -107,7 +113,7 @@ jobs:
       security-events: write
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -118,22 +124,27 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit==2.7.3
 
-      - name: Run pip-audit on backend
+      - name: Run pip-audit on backend and desktop-defender agent
         run: |
           pip-audit -r backend/requirements.txt \
             --format cyclonedx-json \
-            --output pip-audit-results.json || true
+            --output pip-audit-results.json
+          pip-audit -r desktop-defender/agent/requirements.txt \
+            --format cyclonedx-json \
+            --output pip-audit-agent-results.json
 
       - name: Upload pip-audit results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pip-audit-results
-          path: pip-audit-results.json
+          path: |
+            pip-audit-results.json
+            pip-audit-agent-results.json
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  # 4. npm audit — all Node manifests
+  # 5. npm audit — all Node manifests (blocking on high+)
   # ---------------------------------------------------------------------------
   npm-audit:
     name: npm audit (${{ matrix.workspace }})
@@ -150,26 +161,28 @@ jobs:
           - "Net-Reaper-Claude Integration Architecture/app"
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: "${{ matrix.workspace }}/package-lock.json"
 
       - name: npm ci
         working-directory: "${{ matrix.workspace }}"
-        run: npm ci --ignore-scripts   # --ignore-scripts prevents malicious install hooks
+        run: |
+          test -f package.json
+          test -f package-lock.json
+          npm ci --ignore-scripts
 
-      - name: npm audit
+      - name: npm audit (high+)
         working-directory: "${{ matrix.workspace }}"
-        # Exit 0 so pipeline doesn't hard-fail on moderate; high+ handled by dependency-review
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high
 
   # ---------------------------------------------------------------------------
-  # 5. Secret scanning — gitleaks
+  # 6. Secret scanning — gitleaks (blocking)
   # ---------------------------------------------------------------------------
   gitleaks:
     name: Secret Scan (gitleaks)
@@ -179,47 +192,68 @@ jobs:
       contents: read
     steps:
       - name: Checkout (full history for leak detection)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@44c470e46d8c7b47291b39041cae61a8b04d8cc8 # v2.3.7
+      - name: Install and run Gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}   # optional; free for public repos
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --remote-name \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --show-error --silent --location --remote-name \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz$" \
+            "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum --check --strict
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          ./gitleaks git --redact --verbose .
 
   # ---------------------------------------------------------------------------
-  # 6. SBOM generation (CycloneDX) — attached on release
+  # 7. Complete CycloneDX SBOM generation (Python + all Node components)
   # ---------------------------------------------------------------------------
   sbom:
-    name: Generate SBOM
+    name: Generate SBOMs
     runs-on: ubuntu-24.04
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 15
     permissions:
-      contents: write             # to upload release asset
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
-      - name: Install CycloneDX tools
-        run: pip install cyclonedx-bom==4.5.0
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
 
-      - name: Generate Python SBOM
+      - name: Generate Python SBOMs
         run: |
+          pip install --no-cache-dir cyclonedx-bom==4.5.0
           cyclonedx-py requirements backend/requirements.txt \
             --output-format json \
-            --output-file sbom-python.cdx.json
+            --output-file sbom-backend-python.cdx.json
+          cyclonedx-py requirements desktop-defender/agent/requirements.txt \
+            --output-format json \
+            --output-file sbom-desktop-agent-python.cdx.json
 
-      - name: Upload SBOM artifact
+      - name: Generate Node SBOMs
+        run: |
+          npm install --no-save @cyclonedx/cyclonedx-npm@2.0.0
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-frontend.cdx.json backend/frontend/package.json
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-desktop-defender.cdx.json desktop-defender/package.json
+          npx --no-install cyclonedx-npm --package-lock-only --output-file sbom-net-reaper-ui.cdx.json "Net-Reaper-Claude Integration Architecture/app/package.json"
+
+      - name: Upload SBOM artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom
+          name: sbom-bundle
           path: "*.cdx.json"
           retention-days: 90

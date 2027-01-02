@@ -2,20 +2,21 @@
 Module for Local LLM Integration (Ollama, LM Studio)
 """
 
-import os
-import requests
+from datetime import datetime, timezone
 import json
 import logging
-from datetime import datetime
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+import os
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
+import requests
 
 logger = logging.getLogger(__name__)
 
 # --- Configuration ---
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")  # Default to ollama
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
-LM_STUDIO_HOST = os.getenv("LM_STUDIO_HOST", "http://host.docker.internal:1234")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+LM_STUDIO_HOST = os.getenv("LM_STUDIO_HOST", "http://127.0.0.1:1234")
 LLM_MODEL = os.getenv("LLM_MODEL", "llama3:latest")
 LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "120"))
 LLM_STREAM = os.getenv("LLM_STREAM", "false").lower() == "true"
@@ -24,7 +25,11 @@ LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "2048"))
 # Context window sent as num_ctx so prompts are not truncated at Ollama's 4K default
 LLM_NUM_CTX = int(os.getenv("OLLAMA_CONTEXT_LENGTH", "65536"))
 
-# --- Pydantic Models ---
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 class LLMConfig(BaseModel):
     provider: str = LLM_PROVIDER
     host: str
@@ -35,13 +40,14 @@ class LLMConfig(BaseModel):
     max_tokens: int = LLM_MAX_TOKENS
     num_ctx: int = LLM_NUM_CTX
 
+
 class LLMResponse(BaseModel):
     content: str
     model: str
     generated_at: str
     error: Optional[str] = None
 
-# --- LLM Provider Interface ---
+
 class LLMProvider:
     def __init__(self, config: LLMConfig):
         self.config = config
@@ -53,23 +59,26 @@ class LLMProvider:
     def _prepare_headers(self) -> Dict[str, str]:
         return {"Content-Type": "application/json"}
 
-# --- Ollama Integration ---
+
 class OllamaProvider(LLMProvider):
     def __init__(self, config: LLMConfig):
         super().__init__(config)
-        self.api_url = f"{self.config.host}/api/generate"
+        self.api_url = f"{self.config.host.rstrip('/')}/api/chat"
 
     def generate(self, prompt: str, history: List[Dict[str, Any]]) -> LLMResponse:
+        messages = [
+            {"role": str(m.get("role", "user")), "content": str(m.get("content", ""))}
+            for m in history
+        ]
+        messages.append({"role": "user", "content": prompt})
         payload = {
             "model": self.config.model,
-            "prompt": prompt,
+            "messages": messages,
             "stream": self.config.stream,
-            "context": history,  # Pass conversation history
             "options": {
                 "temperature": self.config.temperature,
                 "num_predict": self.config.max_tokens,
-                "num_ctx": self.config.num_ctx
-            }
+            },
         }
         try:
             with self.session.post(
@@ -77,7 +86,7 @@ class OllamaProvider(LLMProvider):
                 json=payload,
                 headers=self._prepare_headers(),
                 timeout=self.config.timeout,
-                stream=self.config.stream
+                stream=self.config.stream,
             ) as response:
                 response.raise_for_status()
 
@@ -86,34 +95,50 @@ class OllamaProvider(LLMProvider):
                     for line in response.iter_lines():
                         if line:
                             json_line = json.loads(line)
-                            final_content += json_line.get("response", "")
+                            msg = json_line.get("message") or {}
+                            final_content += msg.get("content", json_line.get("response", ""))
                             if json_line.get("done"):
                                 return LLMResponse(
                                     content=final_content,
                                     model=json_line.get("model", self.config.model),
-                                    generated_at=json_line.get("created_at", "")
+                                    generated_at=json_line.get("created_at", _utc_now_iso()),
                                 )
-                    return LLMResponse(content=final_content, model=self.config.model, generated_at="")
-                else:
-                    result = response.json()
                     return LLMResponse(
-                        content=result.get("response", ""),
-                        model=result.get("model", self.config.model),
-                        generated_at=result.get("created_at", "")
+                        content=final_content,
+                        model=self.config.model,
+                        generated_at=_utc_now_iso(),
                     )
 
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Ollama request failed: {e}")
-            return LLMResponse(content="", model=self.config.model, generated_at="", error=str(e))
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode Ollama response: {e}")
-            return LLMResponse(content="", model=self.config.model, generated_at="", error="Invalid JSON response")
+                result = response.json()
+                msg = result.get("message") or {}
+                return LLMResponse(
+                    content=msg.get("content", result.get("response", "")),
+                    model=result.get("model", self.config.model),
+                    generated_at=result.get("created_at", _utc_now_iso()),
+                )
 
-# --- LM Studio Integration ---
+        except requests.exceptions.RequestException as e:
+            logger.error("Ollama request failed: %s", type(e).__name__)
+            return LLMResponse(
+                content="",
+                model=self.config.model,
+                generated_at=_utc_now_iso(),
+                error="LLM provider unavailable",
+            )
+        except json.JSONDecodeError:
+            logger.error("Failed to decode Ollama response")
+            return LLMResponse(
+                content="",
+                model=self.config.model,
+                generated_at=_utc_now_iso(),
+                error="Invalid JSON response",
+            )
+
+
 class LMStudioProvider(LLMProvider):
     def __init__(self, config: LLMConfig):
         super().__init__(config)
-        self.api_url = f"{self.config.host}/v1/chat/completions"
+        self.api_url = f"{self.config.host.rstrip('/')}/v1/chat/completions"
 
     def generate(self, prompt: str, history: List[Dict[str, Any]]) -> LLMResponse:
         messages = history + [{"role": "user", "content": prompt}]
@@ -129,99 +154,81 @@ class LMStudioProvider(LLMProvider):
                 self.api_url,
                 json=payload,
                 headers=self._prepare_headers(),
-                timeout=self.config.timeout
+                timeout=self.config.timeout,
             )
             response.raise_for_status()
             result = response.json()
-            
+
             content = result["choices"][0]["message"]["content"]
             model_name = result.get("model", self.config.model)
-            
+
             return LLMResponse(
                 content=content,
                 model=model_name,
-                generated_at=datetime.now().isoformat()
+                generated_at=_utc_now_iso(),
             )
 
         except requests.exceptions.RequestException as e:
-            logger.error(f"LM Studio request failed: {e}")
-            return LLMResponse(content="", model=self.config.model, generated_at="", error=str(e))
-        except (KeyError, IndexError) as e:
-            logger.error(f"Invalid LM Studio response format: {e}")
-            return LLMResponse(content="", model=self.config.model, generated_at="", error="Invalid response format")
+            logger.error("LM Studio request failed: %s", type(e).__name__)
+            return LLMResponse(
+                content="",
+                model=self.config.model,
+                generated_at=_utc_now_iso(),
+                error="LLM provider unavailable",
+            )
+        except (KeyError, IndexError, ValueError):
+            logger.error("Invalid LM Studio response format")
+            return LLMResponse(
+                content="",
+                model=self.config.model,
+                generated_at=_utc_now_iso(),
+                error="Invalid response format",
+            )
 
-# --- Factory Function ---
+
 def get_llm_provider() -> Optional[LLMProvider]:
     """Factory to get the configured LLM provider"""
-    
-    if LLM_PROVIDER.lower() == "ollama":
-        config = LLMConfig(provider="ollama", host=OLLAMA_HOST)
-        logger.info(f"Using Ollama provider with model: {config.model} at {config.host}")
+    provider = os.getenv("LLM_PROVIDER", LLM_PROVIDER).strip().lower()
+    if provider == "ollama":
+        config = LLMConfig(provider="ollama", host=os.getenv("OLLAMA_HOST", OLLAMA_HOST))
+        logger.info("Using Ollama provider with model: %s", config.model)
         return OllamaProvider(config)
-        
-    elif LLM_PROVIDER.lower() == "lm_studio":
-        config = LLMConfig(provider="lm_studio", host=LM_STUDIO_HOST, model="local-model")
-        logger.info(f"Using LM Studio provider with model: {config.model} at {config.host}")
+    if provider == "lm_studio":
+        config = LLMConfig(
+            provider="lm_studio",
+            host=os.getenv("LM_STUDIO_HOST", LM_STUDIO_HOST),
+            model=os.getenv("LLM_MODEL", "local-model"),
+        )
+        logger.info("Using LM Studio provider with model: %s", config.model)
         return LMStudioProvider(config)
-        
+
     logger.warning("No valid LLM_PROVIDER configured. LLM features will be disabled.")
     return None
 
-# --- Main LLM Service ---
+
 class LLMService:
     def __init__(self):
         self.provider = get_llm_provider()
 
-    def generate_response(self, prompt: str, history: List[Dict[str, Any]] = []) -> LLMResponse:
+    def generate_response(
+        self, prompt: str, history: Optional[List[Dict[str, Any]]] = None
+    ) -> LLMResponse:
+        safe_history = list(history) if history else []
         if not self.provider:
             return LLMResponse(
                 content="Local LLM is not configured. Please set LLM_PROVIDER in your .env file.",
                 model="local-fallback",
-                generated_at=datetime.now().isoformat(),
-                error="LLM not configured"
+                generated_at=_utc_now_iso(),
+                error="LLM not configured",
             )
-        
+
         try:
-            return self.provider.generate(prompt, history)
+            return self.provider.generate(prompt, safe_history)
         except Exception as e:
-            logger.error(f"Error during LLM generation: {e}", exc_info=True)
+            logger.error("Error during LLM generation: %s", type(e).__name__, exc_info=True)
             return LLMResponse(
                 content="An unexpected error occurred while communicating with the LLM.",
                 model=self.provider.config.model,
-                generated_at=datetime.now().isoformat(),
-                error=str(e)
+                generated_at=_utc_now_iso(),
+                error="LLM generation failed",
             )
-
-# Example usage (for testing)
-if __name__ == "__main__":
-    from dotenv import load_dotenv
-    load_dotenv() # Make sure to load .env for testing
-    
-    # Configure logging for testing
-    logging.basicConfig(level=logging.INFO)
-    
-    # --- Test Ollama ---
-    os.environ["LLM_PROVIDER"] = "ollama"
-    ollama_service = LLMService()
-    if ollama_service.provider:
-        logger.info("--- Testing Ollama ---")
-        test_prompt = "Explain what a port scan is in one sentence."
-        ollama_response = ollama_service.generate_response(test_prompt)
-        logger.info(f"Ollama Prompt: {test_prompt}")
-        logger.info(f"Ollama Response: {ollama_response.content}")
-        logger.info(f"Model: {ollama_response.model}")
-        if ollama_response.error:
-            logger.error(f"Ollama Error: {ollama_response.error}")
-
-    # --- Test LM Studio ---
-    os.environ["LLM_PROVIDER"] = "lm_studio"
-    lm_studio_service = LLMService()
-    if lm_studio_service.provider:
-        logger.info("--- Testing LM Studio ---")
-        test_prompt = "What is the main purpose of nmap?"
-        lm_studio_response = lm_studio_service.generate_response(test_prompt)
-        logger.info(f"LM Studio Prompt: {test_prompt}")
-        logger.info(f"LM Studio Response: {lm_studio_response.content}")
-        logger.info(f"Model: {lm_studio_response.model}")
-        if lm_studio_response.error:
-            logger.error(f"LM Studio Error: {lm_studio_response.error}")
