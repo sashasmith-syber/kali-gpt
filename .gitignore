@@ -39,6 +39,7 @@ comprehensive_test_results.json
 *.log
 logs/
 npm-debug.log*
+backend/kaligpt.log
 yarn-debug.log*
 yarn-error.log*
 

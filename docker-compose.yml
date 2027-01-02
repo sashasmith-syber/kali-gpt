@@ -26,8 +26,6 @@ services:
       - /tmp
     networks:
       - kaligpt-network
-    depends_on:
-      - ollama
     restart: unless-stopped
 
   frontend:
@@ -53,9 +51,13 @@ services:
       - kaligpt-network
     restart: unless-stopped
 
+  # Optional containerized Ollama. Start explicitly with:
+  #   docker-compose --profile ollama up -d ollama
+  # and set OLLAMA_HOST=http://ollama:11434 on the backend instead.
   ollama:
     image: ollama/ollama:0.6.8
     container_name: kaligpt-ollama
+    profiles: ["ollama"]
     ports:
       - "127.0.0.1:11434:11434"
     volumes:

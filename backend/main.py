@@ -32,7 +32,6 @@ from auth import (
     UserInDB,
     UserLogin,
     get_current_active_user,
-    get_current_admin_user,
     init_default_admin,
 )
 from llm import LLMService

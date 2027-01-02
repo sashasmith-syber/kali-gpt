@@ -22,6 +22,8 @@ LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "120"))
 LLM_STREAM = os.getenv("LLM_STREAM", "false").lower() == "true"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.7"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "2048"))
+# Context window sent as num_ctx so prompts are not truncated at Ollama's 4K default
+LLM_NUM_CTX = int(os.getenv("OLLAMA_CONTEXT_LENGTH", "65536"))
 
 
 def _utc_now_iso() -> str:
@@ -36,6 +38,7 @@ class LLMConfig(BaseModel):
     stream: bool = LLM_STREAM
     temperature: float = LLM_TEMPERATURE
     max_tokens: int = LLM_MAX_TOKENS
+    num_ctx: int = LLM_NUM_CTX
 
 
 class LLMResponse(BaseModel):
